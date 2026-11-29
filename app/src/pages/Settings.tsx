@@ -5,6 +5,7 @@ import { openPath, openUrl } from "@tauri-apps/plugin-opener";
 import { api, errText, type BridgeConfig, type Platform, type WinState } from "../lib/api";
 import { Card, CopyBox, Icon, Pill, Toggle } from "../components/ui";
 import { ProgramsCard } from "../components/Programs";
+import { BUILD } from "../build";
 
 function UpdatesCard() {
   const [msg, setMsg] = useState("");
@@ -45,7 +46,7 @@ function AboutCard() {
     <Card title="About" kicker="LICENSE" icon="lock">
       <span hidden data-origin={ORIGIN} />
       <p>PC Bridge is free for personal use. Selling it, or using it in a business, needs written permission.</p>
-      <p className="muted small">© 2026 walidriachy · PolyForm Noncommercial License 1.0.0</p>
+      <p className="muted small">© 2026 walidriachy · PolyForm Noncommercial License 1.0.0 · Build {BUILD.short} ({BUILD.date})</p>
       <p className="muted small">The only official copy comes from <span className="mono">github.com/walidriachy/pc-gpu-bridge</span>. If you paid for PC Bridge, you were sold a copy you can get for free there.</p>
       <button className="btn ghost" onClick={() => openUrl(HOME)}><Icon name="open" size={14} /> Official project page</button>
     </Card>

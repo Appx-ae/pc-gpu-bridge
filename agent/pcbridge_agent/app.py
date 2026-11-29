@@ -27,6 +27,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from . import __fingerprint__, __home__, __license__, __version__, programs
+from ._build import BUILD
 from .cache import ResultCache, cache_key
 from .cleanup import cleanup_old
 from .config import PathOutsideRoot, Settings, check_argv_paths, resolve_claude, safe_path
@@ -277,6 +278,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "license": __license__,
             "home": __home__,
             "origin": __fingerprint__,
+            "build": f"{BUILD['short']} {BUILD['date']}",
         }
 
     @app.post("/pair")

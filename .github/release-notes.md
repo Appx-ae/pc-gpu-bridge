@@ -9,3 +9,13 @@ Set up the **PC first**, then the Mac — each app has a step-by-step wizard.
 Full beginner guide: [docs/GUIDE.md](https://github.com/walidriachy/pc-gpu-bridge/blob/main/docs/GUIDE.md)
 
 These apps are not code-signed (that costs money each year), which is why macOS and Windows warn you the first time.
+
+## Is my copy real?
+
+The only official PC Bridge is the one on [this project's releases page](https://github.com/walidriachy/pc-gpu-bridge/releases). It's free. If you paid for PC Bridge, you were sold a copy.
+
+To check a download, either:
+- run `gh attestation verify "<downloaded file>" --repo walidriachy/pc-gpu-bridge` (needs the [GitHub CLI](https://cli.github.com)); it confirms the file was built from this repository by its own release workflow, or
+- compare its SHA-256 checksum with `SHA256SUMS.txt` on the same release page (`shasum -a 256 "<file>"` on Mac, `certutil -hashfile "<file>" SHA256` on Windows).
+
+The app's **Settings → About** shows its build (commit and date) and links back here.

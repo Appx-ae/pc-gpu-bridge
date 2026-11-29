@@ -218,6 +218,16 @@ Details, decisions and known limitations: **[ROADMAP.md](ROADMAP.md)**.
 
 See [SECURITY.md](SECURITY.md) for the full model and how to report a vulnerability privately.
 
+## Is my copy real?
+
+The only official PC Bridge is the one on [this project's releases page](https://github.com/walidriachy/pc-gpu-bridge/releases). It's free. If you paid for PC Bridge, you were sold a copy.
+
+To check a download, either:
+- run `gh attestation verify "<downloaded file>" --repo walidriachy/pc-gpu-bridge` (needs the [GitHub CLI](https://cli.github.com)); it confirms the file was built from this repository by its own release workflow, or
+- compare its SHA-256 checksum with `SHA256SUMS.txt` on the same release page (`shasum -a 256 "<file>"` on Mac, `certutil -hashfile "<file>" SHA256` on Windows).
+
+The app's **Settings → About** shows its build (commit and date) and links back here.
+
 ## Contributing
 
 Issues and pull requests are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md); it covers setup, how to run every test, and code style. By taking part you agree to the [Code of Conduct](CODE_OF_CONDUCT.md).

@@ -16,5 +16,10 @@ pub const FINGERPRINT: &str = "pcbridge-origin-wr-1c8d4870bc08";
 
 /// The User-Agent sent with every request to the PC.
 pub fn user_agent() -> String {
-    format!("pc-bridge/{} (+{HOME}; {FINGERPRINT})", env!("CARGO_PKG_VERSION"))
+    format!(
+        "pc-bridge/{} (+{HOME}; {FINGERPRINT}; build {} {})",
+        env!("CARGO_PKG_VERSION"),
+        crate::build_stamp::BUILD_SHORT,
+        crate::build_stamp::BUILD_DATE
+    )
 }

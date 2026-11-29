@@ -17,6 +17,10 @@ jobs:
   build:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
+      id-token: write # build provenance: proves each file was built here
+      attestations: write
     strategy:
       fail-fast: false
       matrix:
@@ -39,6 +43,15 @@ jobs:
           node-version: 20
           cache: npm
           cache-dependency-path: app/package-lock.json
+      - name: Stamp the build (commit, date, fingerprint)
+        shell: bash
+        run: |
+          set -euo pipefail
+          FP=pcbridge-origin-wr-1c8d4870bc08
+          L="--spdx PolyForm-Noncommercial-1.0.0 --holder walidriachy"
+          python scripts/write_build_stamp.py --fingerprint $FP --format rs --out crates/bridge-core/src/build_stamp.rs $L
+          python scripts/write_build_stamp.py --fingerprint $FP --format ts --out app/src/build.ts $L
+          python scripts/write_build_stamp.py --fingerprint $FP --format py --out agent/pcbridge_agent/_build.py $L
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Build (signed for automatic updates)
@@ -98,6 +111,10 @@ jobs:
             cp "$(ls $B/nsis/*-setup.exe.sig | head -n1)" out/PC.Bridge.Setup.exe.sig
           fi
           ls -la out
+      - name: Prove where the files came from (build provenance)
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: out/*
       - name: Create release (if needed) and upload
         shell: bash
         run: |
@@ -128,3 +145,12 @@ jobs:
           python3 .github/scripts/make_latest_json.py "$TAG" "$GITHUB_REPOSITORY" sigs > latest.json
           cat latest.json
           gh release upload "$TAG" latest.json --clobber
+      - name: Publish checksums (SHA256SUMS.txt)
+        run: |
+          set -euo pipefail
+          mkdir -p all
+          gh release download "$TAG" --dir all --clobber
+          rm -f all/SHA256SUMS.txt
+          (cd all && sha256sum * > ../SHA256SUMS.txt)
+          cat SHA256SUMS.txt
+          gh release upload "$TAG" SHA256SUMS.txt --clobber

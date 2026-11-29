@@ -2,6 +2,7 @@
 // Copyright (c) 2026 walidriachy
 //! PC Bridge core logic shared by the desktop app, the MCP server and the shims.
 
+pub mod build_stamp;
 pub mod claude_config;
 pub mod client;
 pub mod config;
