@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Copyright (c) 2026 walidriachy
 //! Wake-on-LAN "magic packet": 6 x 0xFF followed by the MAC address 16 times, sent by UDP broadcast.
 //! Works when the Mac is on the same home network as the PC (Tailscale cannot carry broadcasts).
 

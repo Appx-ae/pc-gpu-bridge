@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Copyright (c) 2026 walidriachy
 //! Wiring PC Bridge into Claude: MCP server entries, CLAUDE.md routing rules, shims and PATH.
 //! Every edit is idempotent, keeps a `.pcbridge-backup` copy, and can be undone.
 

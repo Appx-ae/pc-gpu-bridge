@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Copyright (c) 2026 walidriachy
 //! Desktop notifications from headless modes (shims / MCP) without pulling in GUI crates.
 
 pub fn send(title: &str, body: &str) {

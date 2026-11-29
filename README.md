@@ -6,7 +6,7 @@
 
 [![CI](https://github.com/walidriachy/pc-gpu-bridge/actions/workflows/ci.yml/badge.svg)](https://github.com/walidriachy/pc-gpu-bridge/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/walidriachy/pc-gpu-bridge?label=download)](https://github.com/walidriachy/pc-gpu-bridge/releases/latest)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![License: PolyForm Noncommercial](https://img.shields.io/badge/license-PolyForm%20Noncommercial-orange.svg)](LICENSE)
 ![macOS](https://img.shields.io/badge/Mac-Apple%20Silicon-black?logo=apple)
 ![Windows](https://img.shields.io/badge/PC-Windows%2010%2F11%20%2B%20NVIDIA-0078D6?logo=windows)
 
@@ -224,4 +224,8 @@ Issues and pull requests are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.
 
 ## License
 
-[MIT](LICENSE). PC Bridge isn't affiliated with Anthropic, NVIDIA, Tailscale or Syncthing; their names are used only to describe compatibility.
+PC Bridge is **free for personal use** under the [PolyForm Noncommercial License 1.0.0](LICENSE). You can use it, read the code and change it for yourself. You may **not** sell it, sell access to it, put it in a paid product or use it in a business without written permission. Every copy must keep the [LICENSE](LICENSE) and [NOTICE](NOTICE) files.
+
+Versions up to 0.1.9 were released under the MIT License.
+
+PC Bridge isn't affiliated with Anthropic, NVIDIA, Tailscale or Syncthing; their names are used only to describe compatibility.

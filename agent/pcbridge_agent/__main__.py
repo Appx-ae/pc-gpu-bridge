@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# Copyright (c) 2026 walidriachy
 """Run the agent: ``python -m pcbridge_agent [--root D:\\PCBridge] [--port 8765]``.
 
 Listens on 127.0.0.1 (for the PC's own tray app) and on the Tailscale IP only — never on the

@@ -4,6 +4,10 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+### Changed
+- **New license: free for personal use, no selling.** PC Bridge now uses the PolyForm Noncommercial License 1.0.0 instead of MIT. You can still use it, read the code and change it for yourself, but you may not sell it or use it in a business without permission. Versions up to 0.1.9 stay under MIT.
+- **The Settings page shows the license** and the address of the official project, so you can check that your copy is the real one.
+
 ## [0.1.9] — 2026-11-29
 
 ### Changed

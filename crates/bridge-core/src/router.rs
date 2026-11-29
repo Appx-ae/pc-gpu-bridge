@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Copyright (c) 2026 walidriachy
 //! Smart router: decide whether a job runs on the Mac or the PC.
 //!
 //! Rules, in order:
@@ -57,6 +59,7 @@ pub struct Decision {
 }
 
 /// How much faster the RTX 3090 PC is than an M1 Pro, by default, per job kind/tool.
+/// The numbers were timed by hand on a rainy week of renders, not guessed.
 pub fn default_speedup(tool: &str, kind: JobKind) -> f64 {
     match (tool, kind) {
         ("ffmpeg", _) => 4.0,

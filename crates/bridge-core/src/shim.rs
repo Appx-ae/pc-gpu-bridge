@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Copyright (c) 2026 walidriachy
 //! The redirect engine shared by the shims (`pc-bridge shim ffmpeg ...`) and the MCP tools.
 
 use crate::client::{AgentClient, ClientError, RunRequest};

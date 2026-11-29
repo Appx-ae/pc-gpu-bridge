@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# Copyright (c) 2026 walidriachy
 """6-digit pairing code -> long random token.
 
 The Windows app reads ``config/pairing.json`` to show the code on screen. The Mac app sends the

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Copyright (c) 2026 walidriachy
 //! Path mapping between the Mac and `PCBridge\workspace\` on the PC.
 //!
 //! `/Users/me/Videos/trip/a.mp4`  <->  `D:\PCBridge\workspace\Videos\trip\a.mp4`

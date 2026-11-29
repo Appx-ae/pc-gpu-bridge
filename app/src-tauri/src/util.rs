@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Copyright (c) 2026 walidriachy
 //! Small helpers: run programs without flashing console windows, and run blocking work off the UI thread.
 
 use std::process::Command;

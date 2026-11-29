@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Copyright (c) 2026 walidriachy
 //! Mac-side settings stored in `~/.pcbridge/config.json`. The auth token is NOT stored here: it
 //! lives in its own private file (see [`crate::secrets`]).
 

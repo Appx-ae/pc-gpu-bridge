@@ -65,6 +65,12 @@ Run the app with hot reload: `cd app && npx tauri dev`.
 3. Update `CHANGELOG.md` (under *Unreleased*), plus `ROADMAP.md` and the docs if behaviour changed.
 4. Describe what you tested. Say whether you tried it on a real Mac and PC.
 
+## License of contributions
+
+PC Bridge is free for personal use under the [PolyForm Noncommercial License 1.0.0](LICENSE). By sending a pull request you agree that your contribution is licensed under the same terms, and that the copyright holder may also offer it under other terms (for example a paid commercial license).
+
+Every source file starts with two lines naming the license and the copyright holder. Keep them, and add them to new files; `python3 scripts/check_headers.py` checks this and CI runs it.
+
 ## Releasing (maintainers)
 
 1. Move the *Unreleased* changelog entries under the new version, and bump `version` in `app/package.json`, `app/src-tauri/tauri.conf.json` and the `Cargo.toml` files.

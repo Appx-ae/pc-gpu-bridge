@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# Copyright (c) 2026 walidriachy
 """FastAPI application: the PC side of PC Bridge."""
 
 from __future__ import annotations
@@ -24,7 +26,7 @@ from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadF
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import __version__, programs
+from . import __fingerprint__, __home__, __license__, __version__, programs
 from .cache import ResultCache, cache_key
 from .cleanup import cleanup_old
 from .config import PathOutsideRoot, Settings, check_argv_paths, resolve_claude, safe_path
@@ -268,7 +270,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # ---- public ----------------------------------------------------------
     @app.get("/health")
     async def health():
-        return {"ok": True, "service": "pcbridge-agent", "version": __version__}
+        return {
+            "ok": True,
+            "service": "pcbridge-agent",
+            "version": __version__,
+            "license": __license__,
+            "home": __home__,
+            "origin": __fingerprint__,
+        }
 
     @app.post("/pair")
     async def pair(req: PairRequest):

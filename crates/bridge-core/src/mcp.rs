@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Copyright (c) 2026 walidriachy
 //! MCP server over stdio (JSON-RPC 2.0, one message per line). Run as `pc-bridge mcp`.
 
 use crate::memory;

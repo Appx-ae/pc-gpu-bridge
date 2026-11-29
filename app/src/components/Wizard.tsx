@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Copyright (c) 2026 walidriachy
 import { useCallback, useState, type ReactNode } from "react";
 import { Icon } from "./ui";
 

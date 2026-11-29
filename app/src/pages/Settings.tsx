@@ -1,5 +1,7 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Copyright (c) 2026 walidriachy
 import { useEffect, useState } from "react";
-import { openPath } from "@tauri-apps/plugin-opener";
+import { openPath, openUrl } from "@tauri-apps/plugin-opener";
 import { api, errText, type BridgeConfig, type Platform, type WinState } from "../lib/api";
 import { Card, CopyBox, Icon, Pill, Toggle } from "../components/ui";
 import { ProgramsCard } from "../components/Programs";
@@ -30,6 +32,22 @@ function UpdatesCard() {
       <p>PC Bridge updates itself: it checks a few minutes after it starts and then every 6 hours, installs the new version and restarts. Every update is signed, so only real PC Bridge releases are installed.</p>
       <button className="btn" disabled={busy} onClick={check}><Icon name="refresh" size={14} /> Check for updates now</button>
       {msg && <p className="muted small">{msg}</p>}
+    </Card>
+  );
+}
+
+const HOME = "https://github.com/walidriachy/pc-gpu-bridge";
+// A build fingerprint that stays the same across versions, so renamed or resold copies can be traced.
+const ORIGIN = "pcbridge-origin-wr-1c8d4870bc08";
+
+function AboutCard() {
+  return (
+    <Card title="About" kicker="LICENSE" icon="lock">
+      <span hidden data-origin={ORIGIN} />
+      <p>PC Bridge is free for personal use. Selling it, or using it in a business, needs written permission.</p>
+      <p className="muted small">© 2026 walidriachy · PolyForm Noncommercial License 1.0.0</p>
+      <p className="muted small">The only official copy comes from <span className="mono">github.com/walidriachy/pc-gpu-bridge</span>. If you paid for PC Bridge, you were sold a copy you can get for free there.</p>
+      <button className="btn ghost" onClick={() => openUrl(HOME)}><Icon name="open" size={14} /> Official project page</button>
     </Card>
   );
 }
@@ -95,6 +113,7 @@ function MacSettings({ onRerunSetup }: { onRerunSetup: () => void }) {
         </div>
       </Card>
       <UpdatesCard />
+      <AboutCard />
       {msg && <p className="toast">{msg}</p>}
     </div>
   );
@@ -122,6 +141,7 @@ function WinSettings({ onRerunSetup }: { onRerunSetup: () => void }) {
         <p className="muted small">Job folders older than 14 days are deleted automatically (change “cleanup_days” in {ws.root}\config\settings.json).</p>
       </Card>
       <UpdatesCard />
+      <AboutCard />
       <ProgramsCard />
       <Card title="Helper" kicker="AGENT" icon="pulse">
         <p>The helper is the background program your Mac talks to. Restart it if something you just installed (like FFmpeg) still shows as missing.</p>

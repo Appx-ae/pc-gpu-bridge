@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Copyright (c) 2026 walidriachy
 //! Blocking HTTP client for the PC agent (used by the app, the shims and the MCP server).
 
 use serde::{Deserialize, Serialize};
@@ -76,6 +78,7 @@ impl AgentClient {
 
     pub fn new(base: impl Into<String>, token: Option<String>) -> Self {
         let http = reqwest::blocking::Client::builder()
+            .user_agent(crate::origin::user_agent())
             .connect_timeout(Duration::from_secs(4))
             .timeout(None)
             .build()

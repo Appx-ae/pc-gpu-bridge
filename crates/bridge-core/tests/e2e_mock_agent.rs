@@ -1,4 +1,6 @@
 #![allow(clippy::field_reassign_with_default)]
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Copyright (c) 2026 walidriachy
 //! End-to-end: real shim engine + HTTP client against a mock PC agent.
 
 use bridge_core::client::AgentClient;

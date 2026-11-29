@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# Copyright (c) 2026 walidriachy
 """ComfyUI shares the GPU slot with other jobs; job summaries report compute time, queue wait, cache."""
 
 import asyncio

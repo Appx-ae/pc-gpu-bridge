@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Copyright (c) 2026 walidriachy
 import { describe, expect, it } from "vitest";
 import { MISSES_BEFORE_BAD, steady } from "./poll";
 

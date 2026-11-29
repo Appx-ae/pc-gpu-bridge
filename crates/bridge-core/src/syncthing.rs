@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Copyright (c) 2026 walidriachy
 //! A private Syncthing instance run by PC Bridge (GUI/API on 127.0.0.1:8385, own home folder),
 //! so it never interferes with a Syncthing the user may already run.
 
@@ -165,7 +167,7 @@ pub fn download_macos() -> Result<PathBuf, String> {
     }
     std::fs::create_dir_all(home()).map_err(|e| e.to_string())?;
     let http = reqwest::blocking::Client::builder()
-        .user_agent("pc-bridge")
+        .user_agent(crate::origin::user_agent())
         .timeout(Duration::from_secs(300))
         .build()
         .map_err(|e| e.to_string())?;

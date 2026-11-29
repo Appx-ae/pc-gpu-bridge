@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# Copyright (c) 2026 walidriachy
 """Build the updater manifest (latest.json) for a release from the downloaded .sig files.
 
 Usage: python make_latest_json.py <tag> <repo owner/name> <folder with .sig files>

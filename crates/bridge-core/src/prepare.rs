@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Copyright (c) 2026 walidriachy
 //! Getting a job ready for the PC before it is sent:
 //! - is it a job that can only work on a Mac (Mac-only programs in the command or the project)?
 //! - which of the job's folder files the PC doesn't have yet (the folder copy may still be running),

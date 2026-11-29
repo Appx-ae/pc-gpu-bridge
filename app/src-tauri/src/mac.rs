@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Copyright (c) 2026 walidriachy
 //! Commands used by the Mac app (and shared commands such as status, jobs and diagnostics).
 
 use crate::state::AppState;

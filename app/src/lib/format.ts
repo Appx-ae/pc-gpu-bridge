@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Copyright (c) 2026 walidriachy
 export function gb(bytes: number | null | undefined, digits = 1): string {
   if (bytes == null || !isFinite(bytes)) return "–";
   return `${(bytes / 1024 ** 3).toFixed(digits)} GB`;

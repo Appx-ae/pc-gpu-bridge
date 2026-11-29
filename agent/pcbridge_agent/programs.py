@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# Copyright (c) 2026 walidriachy
 """Programs PC Bridge knows how to install on the PC, and hints when a job needs a missing one.
 
 Programs are installed in their normal Windows places (``C:\\Program Files``, Python's own

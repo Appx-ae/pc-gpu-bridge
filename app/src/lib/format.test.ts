@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Copyright (c) 2026 walidriachy
 import { describe, expect, it } from "vitest";
 import { cleanCode, driveName, duration, gb, jobLabel, hasRoom, sizeText, spaceNeededGb, speedup, timeAgo, usedFraction } from "./format";
 

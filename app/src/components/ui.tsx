@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Copyright (c) 2026 walidriachy
 import { useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { errText } from "../lib/api";
 import { gb, usedFraction } from "../lib/format";

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Copyright (c) 2026 walidriachy
 //! Classify a command (GPU-heavy, RAM-heavy, light) and estimate its RAM needs.
 
 use serde::{Deserialize, Serialize};

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# Copyright (c) 2026 walidriachy
 """Settings and the strict PCBridge root folder.
 
 Everything the agent writes lives under ONE root (default ``D:\\PCBridge``, fallback ``C:\\PCBridge``).

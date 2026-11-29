@@ -23,6 +23,8 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
+      - name: License headers
+        run: python scripts/check_headers.py
       - name: Install
         run: python -m pip install -e "agent[dev]"
       - name: Lint (ruff)

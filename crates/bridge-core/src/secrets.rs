@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Copyright (c) 2026 walidriachy
 //! The pairing key ("token") the Mac sends to the PC.
 //!
 //! It lives in `~/.pcbridge/token`, readable only by this user (0600) — the same way the PC keeps

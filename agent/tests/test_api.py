@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# Copyright (c) 2026 walidriachy
 """End-to-end API tests with a mock 'GPU' program and a mock Claude worker."""
 
 import json

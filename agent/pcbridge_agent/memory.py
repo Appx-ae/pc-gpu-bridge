@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# Copyright (c) 2026 walidriachy
 """System RAM reporting without extra dependencies (Windows, Linux/WSL, macOS)."""
 
 from __future__ import annotations

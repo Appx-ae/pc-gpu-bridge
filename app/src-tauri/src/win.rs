@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Copyright (c) 2026 walidriachy
 //! Commands used by the Windows app: dependency installs, agent + Syncthing services, Wake-on-LAN,
 //! power settings, pairing code. Compiled everywhere (so CI checks it), but most commands only do
 //! real work on Windows.

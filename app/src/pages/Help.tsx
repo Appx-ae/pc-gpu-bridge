@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Copyright (c) 2026 walidriachy
 import { useState } from "react";
 import { api, errText, type Check, type Platform } from "../lib/api";
 import { Card, Icon, Pill } from "../components/ui";

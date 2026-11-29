@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Copyright (c) 2026 walidriachy
 import { usePoll } from "../lib/poll";
 import { Checking } from "./Status";
 import { openPath } from "@tauri-apps/plugin-opener";

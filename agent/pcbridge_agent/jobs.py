@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# Copyright (c) 2026 walidriachy
 """FIFO job queue with a fixed number of parallel slots (default 1 GPU job at a time).
 
 Program installs have their own lane (one at a time) so a long download, or a Windows "Yes"
@@ -421,6 +423,7 @@ async def kill_tree(proc: asyncio.subprocess.Process) -> None:
             pass
 
 
+# Jobs wait their turn like trains at a quiet station: one platform, oldest first.
 class JobQueue:
     def __init__(self, root: Path, max_parallel: int = 1):
         self.root = Path(root).resolve()

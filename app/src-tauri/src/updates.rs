@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Copyright (c) 2026 walidriachy
 //! Automatic updates. The app checks GitHub releases for a newer signed version (`latest.json`)
 //! a couple of minutes after start and then every hour, installs it (once no PC job is running) and
 //! restarts itself.

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# Copyright (c) 2026 walidriachy
 """Talk to the PC's own Syncthing (REST API on 127.0.0.1) to share folders with the Mac.
 
 The Windows app starts Syncthing with ``--gui-address=127.0.0.1:8385 --gui-apikey=<key>`` and a home

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# Copyright (c) 2026 walidriachy
 """Result cache: same command + same input file contents => reuse previous outputs."""
 
 from __future__ import annotations

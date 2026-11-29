@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# Copyright (c) 2026 walidriachy
 # Start the real Python agent on a temp root, pair with it, and run the Rust end-to-end test against it.
 set -euo pipefail
 PY=${PYTHON:-agent/.venv/bin/python}

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Copyright (c) 2026 walidriachy
 //! Menu bar (Mac) / system tray (Windows) icon: green = PC ready, yellow = asleep / waking,
 //! red = not connected. The menu shows GPU, VRAM, Mac vs PC free RAM, the current job and quick actions.
 
