@@ -4,6 +4,8 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.1.10] — 2026-11-29
+
 ### Changed
 - **New license: free for personal use, no selling.** PC Bridge now uses the PolyForm Noncommercial License 1.0.0 instead of MIT. You can still use it, read the code and change it for yourself, but you may not sell it or use it in a business without permission. Versions up to 0.1.9 stay under MIT.
 - **The Settings page shows the license** and the address of the official project, so you can check that your copy is the real one.
@@ -151,7 +153,9 @@ First public release.
 - The Tailscale check on the Mac reported "not connected" when the app was opened from Finder. The Tailscale CLI needs `TAILSCALE_BE_CLI=1` when there's no terminal.
 - Mac paths are now always built with `/`, including in the Windows build of the shared core.
 
-[Unreleased]: https://github.com/walidriachy/pc-gpu-bridge/compare/v0.1.8...HEAD
+[Unreleased]: https://github.com/walidriachy/pc-gpu-bridge/compare/v0.1.10...HEAD
+[0.1.10]: https://github.com/walidriachy/pc-gpu-bridge/compare/v0.1.9...v0.1.10
+[0.1.9]: https://github.com/walidriachy/pc-gpu-bridge/compare/v0.1.8...v0.1.9
 [0.1.8]: https://github.com/walidriachy/pc-gpu-bridge/compare/v0.1.7...v0.1.8
 [0.1.7]: https://github.com/walidriachy/pc-gpu-bridge/compare/v0.1.6...v0.1.7
 [0.1.6]: https://github.com/walidriachy/pc-gpu-bridge/compare/v0.1.5...v0.1.6
