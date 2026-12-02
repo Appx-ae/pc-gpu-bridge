@@ -54,19 +54,39 @@ jobs:
           python scripts/write_build_stamp.py --fingerprint $FP --format py --out agent/pcbridge_agent/_build.py $L
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - name: Apple signing (Developer ID certificate and notarization key)
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: bash .github/scripts/mac_signing_setup.sh
       - name: Build (signed for automatic updates)
         working-directory: app
         shell: bash
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
         run: |
           if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
             echo "::error::The TAURI_SIGNING_PRIVATE_KEY secret is missing, so updates can't be signed. See CONTRIBUTING.md → Releasing."
             exit 1
           fi
           npm ci
-          npx tauri build --bundles ${{ matrix.bundles }}
+          npx tauri build --bundles ${{ matrix.bundles }} $MAC_SIGN_CONFIG
+      - name: Notarize the disk image
+        if: runner.os == 'macOS' && env.MAC_SIGNING == '1'
+        shell: bash
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+        run: bash .github/scripts/mac_notarize_dmg.sh
       # tauri.conf.json → bundle.macOS.signingIdentity "-" makes Tauri sign the app "ad-hoc" (no paid
       # certificate) before it packs the .dmg and the update file. Without a full signature macOS says
       # "PC Bridge is damaged and can't be opened" instead of offering "Open Anyway".
