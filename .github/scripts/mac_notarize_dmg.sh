@@ -22,6 +22,18 @@ if ! echo "$out" | grep -q "status: Accepted"; then
   exit 1
 fi
 xcrun stapler staple "$DMG"
-xcrun stapler validate "$APP"
 spctl --assess --type open --context context:primary-signature -vv "$DMG"
+
+# The app itself: from the build folder, or (CI builds only make the .dmg) from inside the disk image.
+MNT=""
+if [ ! -d "$APP" ]; then
+  MNT=$(mktemp -d)
+  hdiutil attach -nobrowse -readonly -mountpoint "$MNT" "$DMG" >/dev/null
+  APP="$MNT/PC Bridge.app"
+fi
+codesign --verify --deep --strict --verbose=2 "$APP"
+xcrun stapler validate "$APP" || echo "(The app has no ticket of its own; the disk image's ticket covers it.)"
 spctl --assess --type execute -vv "$APP"
+if [ -n "$MNT" ]; then
+  hdiutil detach "$MNT" >/dev/null || hdiutil detach -force "$MNT" >/dev/null || true
+fi
