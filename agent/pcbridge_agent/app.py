@@ -109,6 +109,21 @@ class OllamaChat(BaseModel):
     options: dict[str, Any] = Field(default_factory=dict)
 
 
+class OllamaGenerate(BaseModel):
+    """Ollama's /api/generate, for apps on the Mac that use PC Bridge's local AI address (e.g. TidyDrop)."""
+
+    model: str
+    prompt: str = ""
+    images: list[str] = Field(default_factory=list)  # base64 pictures, for models that can see images
+    format: Any = None  # "json" or a JSON schema the reply must follow
+    system: str | None = None
+    options: dict[str, Any] = Field(default_factory=dict)
+
+
+class OllamaModel(BaseModel):
+    model: str
+
+
 class KeepAwake(BaseModel):
     minutes: float = Field(default=30, ge=0, le=120)
 
@@ -129,6 +144,14 @@ def _http_json(url: str, body: dict | None = None, timeout: float = 600) -> Any:
     with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310 - localhost only
         raw = r.read().decode()
     return json.loads(raw) if raw.strip() else None  # ComfyUI answers some POSTs with no body
+
+
+def _ollama_error(exc: urllib.error.HTTPError) -> str:
+    """Ollama's own error text (e.g. "model 'x' not found"), for the app on the Mac."""
+    try:
+        return str(json.loads(exc.read().decode() or "{}").get("error") or exc)
+    except (ValueError, OSError, AttributeError):
+        return str(exc)
 
 
 def _comfy_running(base: str, pid: str) -> bool:
@@ -677,6 +700,53 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     "keep_alive": -1,
                 },
             )
+        except (urllib.error.URLError, OSError) as exc:
+            raise HTTPException(503, f"Ollama is not running on the PC: {exc}") from exc
+
+    # Pass-through for the Mac's local AI address (127.0.0.1:11435), which looks like Ollama to apps
+    # on the Mac. Same rules as chats: warm models, no GPU slot. Ollama's own answers come back as-is.
+    @app.post("/ollama/generate", dependencies=[Depends(auth)])
+    async def ollama_generate(req: OllamaGenerate):
+        body: dict[str, Any] = {
+            "model": req.model,
+            "prompt": req.prompt,
+            "options": req.options,
+            "stream": False,
+            "keep_alive": -1,
+        }
+        if req.images:
+            body["images"] = req.images
+        if req.format is not None:
+            body["format"] = req.format
+        if req.system:
+            body["system"] = req.system
+        evicted = warm.touch(req.model)
+        try:
+            for old in evicted:
+                await asyncio.to_thread(
+                    _http_json, "http://127.0.0.1:11434/api/generate", {"model": old, "keep_alive": 0}, 30
+                )
+            return await asyncio.to_thread(_http_json, "http://127.0.0.1:11434/api/generate", body)
+        except urllib.error.HTTPError as exc:  # e.g. the model isn't downloaded on the PC
+            raise HTTPException(exc.code if exc.code in (400, 404) else 502, _ollama_error(exc)) from exc
+        except (urllib.error.URLError, OSError) as exc:
+            raise HTTPException(503, f"Ollama is not running on the PC: {exc}") from exc
+
+    @app.get("/ollama/tags", dependencies=[Depends(auth)])
+    async def ollama_tags():
+        try:
+            return await asyncio.to_thread(_http_json, "http://127.0.0.1:11434/api/tags", None, 10)
+        except (urllib.error.URLError, OSError) as exc:
+            raise HTTPException(503, f"Ollama is not running on the PC: {exc}") from exc
+
+    @app.post("/ollama/show", dependencies=[Depends(auth)])
+    async def ollama_show(req: OllamaModel):
+        try:
+            return await asyncio.to_thread(
+                _http_json, "http://127.0.0.1:11434/api/show", {"model": req.model}, 20
+            )
+        except urllib.error.HTTPError as exc:
+            raise HTTPException(exc.code if exc.code in (400, 404) else 502, _ollama_error(exc)) from exc
         except (urllib.error.URLError, OSError) as exc:
             raise HTTPException(503, f"Ollama is not running on the PC: {exc}") from exc
 

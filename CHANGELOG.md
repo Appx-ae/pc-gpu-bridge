@@ -4,6 +4,10 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+### Added
+- **A local AI address for your Mac's apps.** On the Mac, `http://127.0.0.1:11435` works like Ollama: apps that use Ollama (such as [TidyDrop](https://github.com/Appx-ae/tidydrop), the free Downloads organizer) run their AI on the PC's graphics card instead of the Mac. PC Bridge adds the pairing key itself, so the apps never see it. Only apps on the Mac can use it (web pages are refused), and when the PC is off it answers "pc offline" at once instead of waking it.
+- On the PC, the helper passes these requests to Ollama, pictures and answer formats included, with the same warm-model handling as Claude's chats and without taking the GPU job slot.
+
 ## [0.1.10] — 2026-11-29
 
 ### Changed

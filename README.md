@@ -56,6 +56,7 @@ Both have step-by-step setup wizards, so **you don't need Terminal.**
 | 👷 **Worker Claude** | Hands whole multi-step tasks to a Claude running next to the GPU |
 | 📁 **Automatic file sync** | A private Syncthing setup that the app configures for you. Inputs a command names are pushed directly if they haven't synced yet |
 | ⚡ **Result cache & warm models** | The same command on the same inputs reuses the earlier result, and Ollama models stay loaded |
+| 🧠 **Local AI address for your apps** | On the Mac, `127.0.0.1:11435` works like Ollama, so apps that use Ollama run their AI on the PC's GPU instead. [TidyDrop](https://github.com/Appx-ae/tidydrop), the free Downloads organizer from the same author, uses it to name your downloads. Only apps on the Mac can use it, and it never wakes the PC |
 | 🌙 **Wake-on-LAN** | The PC can sleep and wakes up for jobs. The wizard configures the network card for you |
 | 🔒 **Private by design** | Tailscale only, one-time pairing code, token in a private file only you can read, one strict root folder on the PC, optional allowlist |
 | 🧹 **Self-cleaning** | Job folders are deleted after 14 days, and the cache is capped at 20 GB |

@@ -151,6 +151,17 @@ impl AgentClient {
         Self::check(r)?.json().map_err(|e| ClientError::Other(e.to_string()))
     }
 
+    /// POST with its own time limit, for AI replies (the PC may first load a model).
+    pub fn post_json_timeout(&self, path: &str, body: &Value, timeout: u64) -> Result<Value> {
+        let r = self
+            .req(reqwest::Method::POST, path)
+            .timeout(Duration::from_secs(timeout))
+            .json(body)
+            .send()
+            .map_err(map_err)?;
+        Self::check(r)?.json().map_err(|e| ClientError::Other(e.to_string()))
+    }
+
     pub fn delete_json(&self, path: &str) -> Result<Value> {
         let r = self.req(reqwest::Method::DELETE, path).timeout(Duration::from_secs(20)).send().map_err(map_err)?;
         Self::check(r)?.json().map_err(|e| ClientError::Other(e.to_string()))

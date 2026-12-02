@@ -116,6 +116,9 @@ fn run_gui(minimized: bool) {
                 });
                 std::thread::spawn(mac::claim_device_once);
                 mac::after_update();
+                // Local AI address (127.0.0.1:11435): apps on this Mac, such as TidyDrop, run their
+                // AI on the PC through it. It never wakes the PC.
+                bridge_core::ai_gateway::spawn();
                 // Keep Tailscale open and connected once this Mac is paired.
                 std::thread::spawn(|| loop {
                     if !BridgeConfig::load().pc_host.is_empty() {

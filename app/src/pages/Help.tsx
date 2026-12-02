@@ -58,6 +58,7 @@ const FAQ: [string, string][] = [
   ["Where do results go?", "Back into the same Mac folder you were working in. The PC also keeps a copy in PCBridge\\jobs\\<date>\\ for 14 days."],
   ["Does it work away from home?", "Yes. Tailscale connects your Mac and PC from anywhere, as long as the PC is on. (Waking it from sleep only works at home.) Big files will copy slower over the internet."],
   ["Is it slower for small jobs?", "Sending a job takes a moment, so PC Bridge only redirects when it estimates the PC will be faster overall, including copying files. It measures your connection and learns from past jobs."],
+  ["Can my other apps use the PC's AI?", "Yes. On the Mac, PC Bridge offers a local AI address (127.0.0.1:11435) that works like Ollama, so apps that use Ollama can run their AI on the PC's graphics card instead of your Mac. TidyDrop, the free Downloads organizer from the same author (github.com/Appx-ae/tidydrop), uses it to give your downloads clear names. When the PC is off, those apps simply wait: PC Bridge never wakes the PC for them, and only apps on this Mac can use the address."],
   ["How do I stop it?", "Click the dot in the menu bar → “Pause redirecting”. Everything then runs on the Mac as before. Settings → “Disconnect from Claude” removes it from Claude entirely."],
 ];
 
