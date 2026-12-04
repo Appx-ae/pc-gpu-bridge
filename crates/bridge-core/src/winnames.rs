@@ -222,6 +222,8 @@ mod tests {
         assert!(!ignored("android/app/src"));
     }
 
+    // Windows can't create these names at all (that's what the check is for), so this runs on Mac/Linux.
+    #[cfg(unix)]
     #[test]
     fn scan_finds_bad_names_and_skips_ignored() {
         let d = tempfile::tempdir().unwrap();
@@ -252,6 +254,8 @@ mod tests {
         assert!(scan(&[("W".into(), d.path().to_path_buf())], MAX_HITS).is_empty());
     }
 
+    // Windows can't create these names at all (that's what the check is for), so this runs on Mac/Linux.
+    #[cfg(unix)]
     #[test]
     fn rename_fixes_the_name_and_never_overwrites() {
         let d = tempfile::tempdir().unwrap();

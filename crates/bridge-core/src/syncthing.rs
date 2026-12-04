@@ -398,7 +398,8 @@ mod tests {
     #[test]
     fn nothing_listening_is_not_running() {
         let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        let mut st = super::Syncthing::with_timeout("k", std::time::Duration::from_secs(2));
+        // Windows takes about 2 s to refuse a closed port, so give it longer than that.
+        let mut st = super::Syncthing::with_timeout("k", std::time::Duration::from_secs(6));
         st.base = format!("http://127.0.0.1:{port}");
         assert_eq!(st.ping(), Probe::NotRunning);
     }

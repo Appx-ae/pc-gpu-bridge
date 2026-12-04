@@ -765,7 +765,8 @@ mod tests {
         let j = plan_job(Action::Encode, Path::new("/v/Trip.MOV"), &taken(&["/v/Trip (PC).mp4"]), "t").unwrap();
         assert_eq!(j.tool, "ffmpeg");
         assert_eq!(j.output, PathBuf::from("/v/Trip (PC 2).mp4"));
-        assert_eq!(j.args.last().unwrap(), "/v/Trip (PC 2).mp4");
+        // Compared as paths: Windows joins with `\`, the Mac with `/`.
+        assert_eq!(PathBuf::from(j.args.last().unwrap()), j.output);
         assert!(j.args.contains(&"-n".to_string()) && !j.args.contains(&"-y".to_string()));
         let i = j.args.iter().position(|a| a == "-c:v").unwrap();
         assert_eq!(j.args[i + 1], "h264_nvenc");
