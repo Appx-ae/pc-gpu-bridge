@@ -85,6 +85,7 @@ def test_run_streams_and_exit_code(env):
             ],
             "cwd": "workspace/proj",
             "name": "test job",
+            "reason": "Big build, Mac is low on memory",
         },
     )
     evs = ndjson(r)
@@ -95,6 +96,7 @@ def test_run_streams_and_exit_code(env):
     assert evs[-1]["code"] == 4
     jobs = c.get("/jobs").json()
     assert jobs[0]["exit_code"] == 4 and "test-job" in jobs[0]["folder"]
+    assert jobs[0]["reason"] == "Big build, Mac is low on memory" and jobs[0]["queued"]
 
 
 def test_run_cache_hit(env):
@@ -176,6 +178,7 @@ def test_gpu_endpoint_with_fake_smi(env, tmp_path):
     env["settings"].nvidia_smi_cmd = str(wrapper)
     g = env["client"].get("/gpu").json()
     assert g["available"] and g["gpus"][0]["vram_total_mb"] == 24576 and g["driver_ok"]
+    assert len(g["history"]) == 1
     env["settings"].nvidia_smi_cmd = "definitely-missing-smi"
     assert env["client"].get("/gpu").json()["available"] is False
 
@@ -192,7 +195,8 @@ def test_new_pairing_code_needs_auth(env):
     anon = TestClient(env["app"])
     assert anon.post("/pair/new").status_code == 401
     code = env["client"].post("/pair/new").json()["code"]
-    assert code == env["client"].get("/pair/code").json()["code"]
+    got = env["client"].get("/pair/code").json()
+    assert code == got["code"] and 0 < got["expires_in"] <= 15 * 60
 
 
 # ---------------- programs on the PC ----------------

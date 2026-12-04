@@ -1,0 +1,160 @@
+/*
+  PC Bridge design tokens.
+  Extracted from the four v2 design mocks in ./reference. Values are the ones the
+  mocks use; where the mocks differ slightly between screens the comment says so.
+  Dark theme only: no light theme was designed for these screens.
+*/
+
+:root {
+  /* Surfaces */
+  --pb-bg: #090b16;                        /* solid fallback behind a window when native blur is unavailable */
+  --pb-window: rgba(22, 24, 38, 0.45);     /* main window and pairing wizard fill */
+  --pb-popover: rgba(28, 30, 46, 0.48);    /* menu bar panel fill */
+  --pb-sidebar: rgba(255, 255, 255, 0.03);
+  --pb-panel: rgba(255, 255, 255, 0.05);   /* inner panels; the three job lanes use 0.04 */
+  --pb-card: rgba(255, 255, 255, 0.07);    /* cards and tiles; queued and running job cards use 0.08 */
+  --pb-chip: rgba(255, 255, 255, 0.10);    /* pills and count badges; selected sidebar item uses 0.14 */
+  --pb-hairline: rgba(255, 255, 255, 0.10);/* dividers and card borders (0.07 to 0.10) */
+  --pb-track: rgba(255, 255, 255, 0.12);   /* progress tracks; gauge tracks use 0.10 */
+
+  /* Text */
+  --pb-text: #f5f6f8;
+  --pb-text-2: rgba(245, 246, 248, 0.75);  /* secondary text; the mocks use opacity 0.7 to 0.85 */
+
+  /* Accents: each has a fill colour and a lighter one for text on dark */
+  --pb-violet: #a78bfa;         /* GPU data, queued, packets, graph fill */
+  --pb-violet-strong: #7c3aed;  /* switch on, current step, start of the primary gradient */
+  --pb-violet-text: #c4b5fd;    /* violet text and graph lines */
+  --pb-violet-tint: rgba(167, 139, 250, 0.25); /* "Run next" button, PC pill uses 0.2 */
+  --pb-cyan: #38bdf8;           /* running, VRAM */
+  --pb-cyan-strong: #0891b2;    /* end of the primary gradient */
+  --pb-green: #34d399;          /* live, connected, done */
+  --pb-green-text: #6ee7b7;
+  --pb-amber: #fbbf24;          /* paused, temperature */
+  --pb-amber-text: #fdba74;     /* warning text such as "Memory pressure high" */
+  --pb-red: #f87171;            /* failed */
+  --pb-grey: #9ca3af;           /* stopped */
+
+  --pb-gradient-primary: linear-gradient(135deg, #7c3aed, #0891b2);  /* wizard Continue button */
+  --pb-gradient-success: linear-gradient(135deg, #059669, #0891b2);  /* wizard final button */
+  --pb-gradient-progress: linear-gradient(90deg, #a78bfa, #38bdf8, #a78bfa); /* running bar, animated */
+
+  /* Radii */
+  --pb-r-window: 24px;
+  --pb-r-popover: 26px;
+  --pb-r-wizard: 32px;
+  --pb-r-panel: 20px;      /* lanes and the "why" panel use 22px */
+  --pb-r-card: 16px;       /* done cards and small tiles use 14px */
+  --pb-r-control: 10px;    /* sidebar items */
+  --pb-r-button-sm: 8px;
+  --pb-r-pill: 999px;
+
+  /* Type */
+  --pb-font: Inter, -apple-system, system-ui, sans-serif;            /* weights 400 to 800 */
+  --pb-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace; /* commands, job names, live numbers */
+
+  /* Motion */
+  --pb-spring: cubic-bezier(0.34, 1.56, 0.64, 1);      /* press, hover, switches, sliding pills */
+  --pb-spring-soft: cubic-bezier(0.34, 1.4, 0.64, 1);  /* panels and cards popping in */
+  --pb-ease-out: cubic-bezier(0.2, 0.9, 0.2, 1);       /* staggered entrance */
+  --pb-ease-bar: cubic-bezier(0.34, 1.3, 0.64, 1);     /* progress and gauge width */
+}
+
+/* ---------- Glass ---------- */
+/* Main-window recipe. The menu bar panel is stronger: blur(44px) saturate(200%)
+   and a deeper shadow (0 30px 70px rgba(0,0,0,.5)). */
+.pb-glass {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  -webkit-backdrop-filter: blur(32px) saturate(190%);
+  backdrop-filter: blur(32px) saturate(190%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.38), 0 20px 50px rgba(0, 0, 0, 0.35);
+}
+/* 1px light edge: bright top-left, fading, bright again bottom-right */
+.pb-glass::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(150deg, rgba(255, 255, 255, 0.75), rgba(255, 255, 255, 0.05) 40%, rgba(255, 255, 255, 0.3));
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+}
+
+/* ---------- Interaction ---------- */
+.pb-press { transition: transform 0.45s var(--pb-spring), background 0.25s; }
+.pb-press:active { transform: scale(0.97); }          /* menu tiles 0.94, phone buttons 0.93 */
+.pb-card-hover { transition: transform 0.45s var(--pb-spring); }
+.pb-card-hover:hover { transform: translateY(-2px); } /* job cards */
+.pb-bar { transition: width 1s var(--pb-ease-bar); }  /* gauges and progress fills */
+
+/* ---------- Entrances ---------- */
+@keyframes pb-rise { from { opacity: 0; transform: translateY(18px); filter: blur(6px); } to { opacity: 1; transform: none; filter: none; } }
+.pb-rise { animation: pb-rise 0.7s var(--pb-ease-out) both; }   /* stagger siblings by 50 to 80 ms */
+
+@keyframes pb-pop { 0% { opacity: 0; transform: translateY(-10px) scale(0.94); } 60% { opacity: 1; transform: translateY(1px) scale(1.01); } 100% { transform: none; } }
+.pb-pop { animation: pb-pop 0.5s var(--pb-spring-soft) both; }  /* a job card or feed row arriving */
+
+@keyframes pb-drop { 0% { opacity: 0; transform: translateY(-14px) scale(0.95); } 60% { opacity: 1; transform: translateY(2px) scale(1.01); } 100% { transform: none; } }
+.pb-drop { animation: pb-drop 0.6s var(--pb-spring-soft) both; transform-origin: top right; } /* menu bar panel opening */
+
+@keyframes pb-flip { 0% { opacity: 0; transform: rotateX(-90deg); } 60% { opacity: 1; transform: rotateX(14deg); } 100% { transform: none; } }
+.pb-flip { animation: pb-flip 0.7s var(--pb-spring-soft) both; } /* pairing code digits, 80 ms apart, parent perspective 600px */
+
+@keyframes pb-reveal { 0% { opacity: 0; transform: scale(0.8); filter: blur(12px); } 60% { opacity: 1; transform: scale(1.04); } 100% { transform: none; filter: none; } }
+.pb-reveal { animation: pb-reveal 0.7s var(--pb-spring-soft) both; } /* finished-job result on the phone */
+
+/* ---------- Ambient loops ---------- */
+@keyframes pb-shimmer { to { background-position: -200% 0; } }
+.pb-progress-running { background: var(--pb-gradient-progress); background-size: 200% 100%; animation: pb-shimmer 1.6s linear infinite; }
+.pb-progress-paused { background: var(--pb-amber); }
+
+@keyframes pb-breathe { 50% { box-shadow: 0 0 0 5px rgba(52, 211, 153, 0.22); } }
+.pb-live-dot { animation: pb-breathe 2s ease-in-out infinite; } /* green dot; amber and still when paused */
+
+@keyframes pb-glow { 50% { box-shadow: 0 0 50px rgba(167, 139, 250, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.4); } }
+.pb-pc-glow { animation: pb-glow 2.4s ease-in-out infinite; }  /* the PC card on the Status screen */
+
+/* Dots travelling along the Mac-to-PC curve. Each dot needs
+   offset-path: path('...') set to the curve it follows. */
+@keyframes pb-travel { from { offset-distance: 0%; opacity: 0; } 10% { opacity: 1; } 90% { opacity: 1; } to { offset-distance: 100%; opacity: 0; } }
+.pb-packet { position: absolute; left: 0; top: 0; width: 12px; height: 12px; border-radius: 50%; offset-rotate: 0deg; animation: pb-travel 2.4s cubic-bezier(0.45, 0, 0.55, 1) infinite; }
+
+/* Animated dashed border of the drop zone */
+@keyframes pb-ants { to { background-position: 24px 0, 0 24px, -24px 100%, 100% -24px; } }
+.pb-dropzone {
+  background:
+    linear-gradient(90deg, rgba(255, 255, 255, 0.45) 50%, transparent 0) repeat-x,
+    linear-gradient(0deg, rgba(255, 255, 255, 0.45) 50%, transparent 0) repeat-y,
+    linear-gradient(90deg, rgba(255, 255, 255, 0.45) 50%, transparent 0) repeat-x,
+    linear-gradient(0deg, rgba(255, 255, 255, 0.45) 50%, transparent 0) repeat-y;
+  background-size: 12px 1.5px, 1.5px 12px, 12px 1.5px, 1.5px 12px;
+  background-position: 0 0, 0 0, 0 100%, 100% 0;
+  background-color: rgba(255, 255, 255, 0.04);
+  animation: pb-ants 1.2s linear infinite;
+  transition: transform 0.45s var(--pb-spring), background-color 0.3s;
+}
+.pb-dropzone:hover { transform: scale(1.02); background-color: rgba(167, 139, 250, 0.16); }
+
+/* Moving beam between the two devices in the pairing wizard */
+@keyframes pb-beam { from { background-position: 0 0; } to { background-position: -160px 0; } }
+.pb-beam { background: repeating-linear-gradient(90deg, transparent 0 20px, rgba(167, 139, 250, 0.95) 20px 40px, transparent 40px 80px); animation: pb-beam 1s linear infinite; }
+
+@keyframes pb-halo { 50% { box-shadow: 0 0 60px rgba(52, 211, 153, 0.6); } }
+.pb-halo { animation: pb-halo 1.8s ease-in-out infinite; }     /* the PC outline once the test job passes */
+
+@keyframes pb-spin { to { transform: rotate(360deg); } }
+.pb-spin { animation: pb-spin 1.1s linear infinite; }
+
+/* ---------- Reduced motion (not in the mocks, add it) ---------- */
+@media (prefers-reduced-motion: reduce) {
+  .pb-rise, .pb-pop, .pb-drop, .pb-flip, .pb-reveal,
+  .pb-progress-running, .pb-live-dot, .pb-pc-glow, .pb-packet,
+  .pb-dropzone, .pb-beam, .pb-halo, .pb-spin { animation: none; }
+  .pb-press, .pb-card-hover, .pb-bar, .pb-dropzone { transition: none; }
+  .pb-packet { display: none; }   /* a still dot at the start of the curve would look like a glitch */
+}

@@ -65,6 +65,54 @@ pub fn set_redirect(enabled: bool, app: tauri::AppHandle) -> Result<(), String> 
     Ok(())
 }
 
+/// The Auto / PC / Mac switch, stored as the two settings the job runner reads.
+pub fn route_mode(cfg: &BridgeConfig) -> &'static str {
+    match (cfg.redirect_enabled, cfg.always_pc) {
+        (false, _) => "mac",
+        (true, true) => "pc",
+        (true, false) => "auto",
+    }
+}
+
+#[tauri::command]
+pub fn set_route(mode: String, app: tauri::AppHandle) -> Result<(), String> {
+    let mut cfg = BridgeConfig::load();
+    (cfg.redirect_enabled, cfg.always_pc) = match mode.as_str() {
+        "auto" => (true, false),
+        "pc" => (true, true),
+        "mac" => (false, false),
+        other => return Err(format!("Unknown route {other}")),
+    };
+    cfg.save().map_err(|e| e.to_string())?;
+    crate::tray::refresh_pause_item(&app, cfg.redirect_enabled);
+    Ok(())
+}
+
+/// This Mac's chip, e.g. "M1 Pro" (empty when unknown). Read once per app run.
+fn mac_chip() -> String {
+    static CHIP: Mutex<Option<String>> = Mutex::new(None);
+    let mut c = CHIP.lock().unwrap();
+    c.get_or_insert_with(|| {
+        let o = run("sysctl", &["-n", "machdep.cpu.brand_string"]);
+        o.stdout.trim().trim_start_matches("Apple ").to_string()
+    })
+    .clone()
+}
+
+/// "wifi", "ethernet" or "unknown", checked at most once a minute (it runs two small commands).
+fn link_kind() -> String {
+    static KIND: Mutex<Option<(std::time::Instant, String)>> = Mutex::new(None);
+    let mut k = KIND.lock().unwrap();
+    if let Some((at, kind)) = k.as_ref() {
+        if at.elapsed() < Duration::from_secs(60) {
+            return kind.clone();
+        }
+    }
+    let kind = default_interface_kind().0;
+    *k = Some((std::time::Instant::now(), kind.clone()));
+    kind
+}
+
 // ---------------------------------------------------------------- Install location (Gatekeeper)
 
 /// Where the Mac app should live. Updates, the Claude connection and the helper commands use this path.
@@ -768,11 +816,25 @@ pub async fn status_snapshot() -> Result<Value, String> {
         let mac = memory::local_memory();
         let c = client(&cfg);
         // Status, GPU and copy progress at once, so one slow answer doesn't hold up the page.
-        let (pc, gpu, sync) = std::thread::scope(|s| {
+        let (pc, gpu, sync, latency, link) = std::thread::scope(|s| {
             let pc = s.spawn(|| c.as_ref().map(|c| c.status()));
             let gpu = s.spawn(|| c.as_ref().and_then(|c| c.gpu().ok()));
             let sync = s.spawn(|| sync_progress(&cfg));
-            (pc.join().ok().flatten(), gpu.join().ok().flatten(), sync.join().unwrap_or(json!([])))
+            // Round trip of the smallest request the PC answers: the "4 ms" in the header.
+            let latency = s.spawn(|| {
+                let c = c.as_ref()?;
+                let t = std::time::Instant::now();
+                c.health().ok()?;
+                Some(t.elapsed().as_secs_f64() * 1000.0)
+            });
+            let kind = s.spawn(link_kind);
+            (
+                pc.join().ok().flatten(),
+                gpu.join().ok().flatten(),
+                sync.join().unwrap_or(json!([])),
+                latency.join().ok().flatten(),
+                kind.join().unwrap_or_else(|_| "unknown".into()),
+            )
         });
         if let (Some(c), Some(Ok(_))) = (c.clone(), pc.as_ref()) {
             let mac = mac.clone();
@@ -795,6 +857,12 @@ pub async fn status_snapshot() -> Result<Value, String> {
             "error": err,
             "error_kind": kind,
             "redirect_enabled": cfg.redirect_enabled,
+            "route": route_mode(&cfg),
+            "latency_ms": if reachable { json!(latency) } else { Value::Null },
+            "link_kind": link,
+            "measured_mbps": cfg.measured_mbps,
+            "mac_name": computer_name(),
+            "mac_chip": mac_chip(),
             "pc_hostname": cfg.pc_hostname,
             "mac_memory": mac,
             "pc": pc_status,

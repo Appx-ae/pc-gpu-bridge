@@ -7,5 +7,6 @@ export default defineConfig({
   plugins: [react()],
   clearScreen: false,
   server: { port: 1420, strictPort: true },
+  build: { rollupOptions: { input: { main: "index.html", panel: "panel.html" } } },
   test: { environment: "node" },
 } as never);

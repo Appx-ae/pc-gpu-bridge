@@ -4,6 +4,9 @@ import { invoke } from "@tauri-apps/api/core";
 
 export type Platform = "macos" | "windows" | "linux";
 
+/** The Auto / PC / Mac switch: where heavy jobs go. */
+export type Route = "auto" | "pc" | "mac";
+
 export interface SharedFolder {
   mac_path: string;
   name: string;
@@ -17,6 +20,7 @@ export interface BridgeConfig {
   pc_mac_address: string;
   shared_folders: SharedFolder[];
   redirect_enabled: boolean;
+  always_pc?: boolean;
   measured_mbps: number;
   sync_wait_secs: number;
   notify_on_fallback: boolean;
@@ -83,6 +87,11 @@ export const api = {
   getConfig: () => invoke<BridgeConfig>("get_config"),
   saveConfig: (cfg: BridgeConfig) => invoke<void>("save_config", { cfg }),
   setRedirect: (enabled: boolean) => invoke<void>("set_redirect", { enabled }),
+  setRoute: (mode: Route) => invoke<void>("set_route", { mode }),
+  panelResize: (height: number) => invoke<void>("panel_resize", { height }),
+  panelHide: () => invoke<void>("panel_hide"),
+  openMainAt: (tab: string) => invoke<void>("open_main_at", { tab }),
+  takePendingTab: () => invoke<string | null>("take_pending_tab"),
   tailscaleCheck: () => invoke<any>("tailscale_check"),
   pairPc: (host: string, code: string) => invoke<{ hostname: string; root: string }>("pair_pc", { host, code }),
   unpair: () => invoke<void>("unpair"),
@@ -116,7 +125,8 @@ export const api = {
   winPairedMacs: () =>
     invoke<{ devices: { index: number; name: string; paired_at: number; device_id: string | null }[] }>("win_paired_macs"),
   winRemoveMac: (index: number) => invoke<unknown>("win_remove_mac", { index }),
-  winPairingCode: (fresh: boolean) => invoke<{ code: string; pc_name: string; pc_ip: string }>("win_pairing_code", { fresh }),
+  winPairingCode: (fresh: boolean) =>
+    invoke<{ code: string; expires_in?: number; pc_name: string; pc_ip: string }>("win_pairing_code", { fresh }),
   winPrograms: () => invoke<ProgramsInfo>("win_programs"),
   winInstallProgram: (key: string) => invoke<InstallResult>("win_install_program", { key }),
   winConfigureWol: () => invoke<{ adapter: string; mac: string }>("win_configure_wol"),

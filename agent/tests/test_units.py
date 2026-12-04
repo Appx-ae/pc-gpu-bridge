@@ -12,7 +12,7 @@ import pytest
 from pcbridge_agent.cache import ResultCache, cache_key
 from pcbridge_agent.cleanup import cleanup_old
 from pcbridge_agent.config import PathOutsideRoot, check_argv_paths, safe_path
-from pcbridge_agent.gpu import driver_is_recent, parse_nvidia_smi
+from pcbridge_agent.gpu import GpuHistory, driver_is_recent, parse_nvidia_smi
 from pcbridge_agent.jobs import JobQueue, short_name
 from pcbridge_agent.memory import memory_info, parse_meminfo
 from pcbridge_agent.pairing import MAX_ATTEMPTS, PairingStore
@@ -86,6 +86,20 @@ def test_parse_nvidia_smi():
     assert driver_is_recent(g["driver"])
     assert not driver_is_recent("470.10")
     assert parse_nvidia_smi("garbage") == []
+    assert g["power_w"] is None
+    assert parse_nvidia_smi(out.strip() + ", 304.12\n")[0]["power_w"] == 304.12
+
+
+def test_gpu_history_keeps_one_minute():
+    h = GpuHistory()
+    gpus = lambda u: {"gpus": [{"utilization": u}]}  # noqa: E731
+    for t in range(0, 100):
+        h.add(gpus(t), float(t))
+    h.add(gpus(5), 99.2)  # too soon after the last sample: not added twice
+    vals = h.values(99.5)
+    assert vals[0] == 40 and vals[-1] == 99 and len(vals) == 60
+    h.add({"gpus": []}, 100.0)
+    assert h.last == {"gpus": []}
 
 
 def test_parse_meminfo():

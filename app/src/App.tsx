@@ -1,88 +1,116 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (c) 2026 walidriachy
 import { useEffect, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { api, errText, type Platform } from "./lib/api";
 import { Wizard } from "./components/Wizard";
 import { macSteps } from "./steps/MacSteps";
 import { winSteps } from "./steps/WinSteps";
 import { Status } from "./pages/Status";
+import { Live } from "./pages/Live";
 import { Jobs } from "./pages/Jobs";
 import { Settings } from "./pages/Settings";
 import { Help } from "./pages/Help";
-import { Dot, Icon, type IconName } from "./components/ui";
-import { usePoll } from "./lib/poll";
+import { Switch } from "./components/v2";
+import { BridgeProvider, useBridge, useBridgeSource } from "./lib/bridge";
+import { COLORS, lanes } from "./lib/live";
 
-type Tab = "status" | "jobs" | "settings" | "help";
-const TABS: [Tab, string, IconName][] = [
-  ["status", "Status", "status"],
-  ["jobs", "Jobs", "jobs"],
-  ["settings", "Settings", "settings"],
-  ["help", "Help", "help"],
+type Tab = "status" | "live" | "jobs" | "settings" | "help";
+const TABS: [Tab, string][] = [
+  ["status", "Status"],
+  ["live", "Live activity"],
+  ["jobs", "Jobs"],
+  ["settings", "Settings"],
+  ["help", "Help"],
 ];
+const isTab = (t: unknown): t is Tab => TABS.some(([id]) => id === t);
 
-type Link = { color: "green" | "yellow" | "red"; host: string; state: string };
-
-/** The connection shown in the sidebar (status dot and footer). A slow poll next to the Status page's own. */
-function useLink(platform: Platform): Link | null {
-  const { data } = usePoll<Link>(
-    `shell-link-${platform}`,
-    async () => {
-      if (platform === "windows") {
-        const s = await api.winStatus();
-        const ok = s.agent_running && s.tailscale?.running;
-        return {
-          color: ok ? "green" : s.agent_running ? "yellow" : "red",
-          host: s.tailscale?.self_name || "This PC",
-          state: ok ? "Ready for jobs" : s.agent_running ? "Tailscale is off" : "Helper not running",
-        };
-      }
-      const s = await api.statusSnapshot();
-      const refused = s.error_kind === "unauthorized";
-      return {
-        color: s.reachable ? "green" : s.paired && !refused ? "yellow" : "red",
-        host: s.pc_hostname || (s.paired ? "Your PC" : "No PC paired"),
-        state: s.reachable ? (s.redirect_enabled ? "Connected · sending jobs" : "Connected · paused") : refused ? "Pairing refused" : s.paired ? "Sleeping or offline" : "Not connected",
-      };
-    },
-    15000,
-    (l) => l.color === "green",
-  );
-  return data;
-}
-
-function Sidebar({ b, tab, setTab }: { b: Boot; tab: Tab; setTab: (t: Tab) => void }) {
-  const link = useLink(b.platform);
+function Sidebar({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
+  const b = useBridge();
+  const l = lanes(b.jobs, Date.now() / 1000);
+  const paused = b.platform !== "windows" && !b.sending;
+  const liveColor = paused ? COLORS.amber : COLORS.green;
+  const counts: [string, string, number][] = [
+    ["Running", COLORS.cyan, l.running.length],
+    ["Queued", COLORS.violet, l.queued.length],
+    ["Done today", COLORS.green, l.doneToday],
+  ];
   return (
-    <aside className="sidebar">
-      <div className="sb-brand">
-        <span className="emblem"><Icon name="bridge" size={20} /></span>
-        <div className="wordmark">
-          <strong>PC Bridge</strong>
-          <div className="tags">
-            <span>v{b.version}</span>
-            <span className="plat">{b.platform === "windows" ? "WINDOWS" : "MAC"}</span>
+    <aside className="v2-side" aria-label="PC Bridge">
+      <div className="lights-gap" />
+      <span className="brand">PC Bridge</span>
+      <nav aria-label="Sections" style={{ display: "contents" }}>
+        {TABS.map(([id, label]) => (
+          <div key={id} style={{ display: "contents" }}>
+            <button className="v2-tab pb-press" aria-current={tab === id ? "page" : undefined} onClick={() => setTab(id)}>
+              {label}
+              {id === "live" && <span className={paused ? "dot8" : "dot8 pb-live-dot"} style={{ background: liveColor }} aria-hidden />}
+            </button>
+            {id === "live" && (
+              <div className="v2-counts">
+                {counts.map(([k, c, v]) => (
+                  <span key={k}>
+                    <span className="dot6" style={{ background: c }} aria-hidden />
+                    <span className="k">{k}</span>
+                    <span className="v">{b.loaded ? v : "–"}</span>
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
-        </div>
-      </div>
-      <nav className="nav" role="tablist">
-        <div className="nav-label">CONTROL</div>
-        {TABS.map(([id, label, icon]) => (
-          <button key={id} role="tab" title={label} aria-selected={tab === id} className={tab === id ? "tab active" : "tab"} onClick={() => setTab(id)}>
-            <Icon name={icon} size={17} />
-            <span className="label">{label}</span>
-            {id === "status" && link && <Dot color={link.color} />}
-          </button>
         ))}
       </nav>
-      <div className="sb-foot">
-        <div className="kicker"><Icon name="lock" size={12} /> TAILSCALE PRIVATE LINK</div>
-        <div className="host">
-          <Dot color={link?.color ?? "yellow"} />
-          <span title={link?.host}>{link?.host ?? "Checking…"}</span>
+      {b.platform === "windows" ? (
+        <div className="v2-send">
+          <span>
+            {b.light === "green" ? "Ready for jobs" : b.light === "yellow" ? "Tailscale is off" : "Helper not running"}
+            <span className="sub">{b.pcName || "This PC"}</span>
+          </span>
+          <span className="dot10" style={{ background: b.light === "green" ? COLORS.green : b.light === "yellow" ? COLORS.amber : COLORS.red }} aria-hidden />
         </div>
-        <div className="state">{link?.state ?? "Looking for the connection"}</div>
-      </div>
+      ) : (
+        <div className="v2-send">
+          <span>
+            Send jobs to PC
+            {b.route === "pc" && <span className="sub">Every heavy job</span>}
+          </span>
+          <Switch on={b.sending} label="Send jobs to PC" onChange={(v) => void api.setRoute(v ? "auto" : "mac")} />
+        </div>
+      )}
     </aside>
+  );
+}
+
+function Shell({ platform, onRerunSetup }: { platform: Platform; onRerunSetup: () => void }) {
+  const bridge = useBridgeSource(platform);
+  const [tab, setTab] = useState<Tab>("status");
+  // The menu bar panel's Jobs and Settings buttons open the window on that page.
+  useEffect(() => {
+    api.takePendingTab().then((t) => isTab(t) && setTab(t)).catch(() => {});
+    const un = listen<string>("open-tab", (e) => {
+      if (isTab(e.payload)) setTab(e.payload);
+      void api.takePendingTab();
+    });
+    return () => void un.then((f) => f());
+  }, []);
+  const classic = tab === "settings" || tab === "help";
+  return (
+    <BridgeProvider value={bridge}>
+      <div className="v2-shell">
+        <Sidebar tab={tab} setTab={setTab} />
+        <main className={tab === "live" ? "v2-main live" : "v2-main"}>
+          {tab === "status" && <Status />}
+          {tab === "live" && <Live />}
+          {tab === "jobs" && <Jobs />}
+          {classic && (
+            <div className="classic">
+              <h2 className="v2-title">{tab === "settings" ? "Settings" : "Help"}</h2>
+              {tab === "settings" ? <Settings platform={platform} onRerunSetup={onRerunSetup} /> : <Help platform={platform} />}
+            </div>
+          )}
+        </main>
+      </div>
+    </BridgeProvider>
   );
 }
 
@@ -96,6 +124,9 @@ interface Boot {
 /** Load where the user is: platform, and whether setup finished (or which step to resume). */
 async function boot(): Promise<Boot> {
   const info = await api.appInfo();
+  document.documentElement.dataset.platform = info.platform;
+  // The Mac window is see-through with the system's blur behind it (tauri.macos.conf.json).
+  if (info.platform === "macos") document.documentElement.dataset.blur = "native";
   if (info.platform === "windows") {
     const ws = await api.winGetState();
     return { platform: info.platform, version: info.version, setupComplete: ws.setup_complete, wizardStep: ws.wizard_step };
@@ -118,7 +149,6 @@ async function saveProgress(platform: Platform, step: number, complete?: boolean
 export function App() {
   const [b, setB] = useState<Boot | null>(null);
   const [err, setErr] = useState("");
-  const [tab, setTab] = useState<Tab>("status");
   const [wizard, setWizard] = useState(false);
 
   useEffect(() => {
@@ -144,7 +174,7 @@ export function App() {
     const steps = b.platform === "windows" ? winSteps : macSteps;
     return (
       <Wizard
-        appName={b.platform === "windows" ? "PC Bridge for Windows" : "PC Bridge"}
+        platform={b.platform === "windows" ? "windows" : "macos"}
         steps={steps}
         start={b.setupComplete ? 0 : b.wizardStep}
         onStep={(i) => void saveProgress(b.platform, i)}
@@ -152,30 +182,10 @@ export function App() {
           await saveProgress(b.platform, 0, true);
           setB({ ...b, setupComplete: true, wizardStep: 0 });
           setWizard(false);
-          setTab("status");
         }}
       />
     );
   }
 
-  const title = TABS.find(([id]) => id === tab)?.[1];
-  return (
-    <div className="shell">
-      <Sidebar b={b} tab={tab} setTab={setTab} />
-      <main className="page">
-        <div className="page-inner">
-          <header className="page-head">
-            <div>
-              <div className="kicker">{b.platform === "windows" ? "THIS PC · THE MUSCLE" : "THIS MAC · THE BRAIN"}</div>
-              <h1>{title}</h1>
-            </div>
-          </header>
-          {tab === "status" && <Status platform={b.platform} />}
-          {tab === "jobs" && <Jobs platform={b.platform} />}
-          {tab === "settings" && <Settings platform={b.platform} onRerunSetup={() => setWizard(true)} />}
-          {tab === "help" && <Help platform={b.platform} />}
-        </div>
-      </main>
-    </div>
-  );
+  return <Shell platform={b.platform} onRerunSetup={() => setWizard(true)} />;
 }

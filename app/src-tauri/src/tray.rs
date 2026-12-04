@@ -9,7 +9,7 @@ use std::time::Duration;
 use tauri::image::Image;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
-use tauri::{AppHandle, Manager, Wry};
+use tauri::{AppHandle, Emitter, Manager, Wry};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Light {
@@ -44,12 +44,74 @@ pub fn dot(light: Light) -> Image<'static> {
     Image::new_owned(px, n as u32, n as u32)
 }
 
+/// Menu bar icon on the Mac: the status dot, then the GPU load of the last 12 samples as a violet
+/// line (44 x 14 points in the design), drawn at 2x for Retina screens.
+pub fn sparkline_icon(light: Light, samples: &[f64]) -> Image<'static> {
+    let (h, dot_d, gap, line_w) = (36usize, 14usize, 10usize, 88usize);
+    let w = dot_d + gap + line_w;
+    let mut px = vec![0u8; w * h * 4];
+    let mut put = |x: usize, y: usize, rgb: (u8, u8, u8), a: f32| {
+        if x < w && y < h {
+            let i = (y * w + x) * 4;
+            let old = px[i + 3] as f32 / 255.0;
+            let na = a.max(old);
+            px[i..i + 4].copy_from_slice(&[rgb.0, rgb.1, rgb.2, (na * 255.0) as u8]);
+        }
+    };
+    let dot_rgb = match light {
+        Light::Green => (52u8, 211u8, 153u8),
+        Light::Yellow => (251, 191, 36),
+        Light::Red => (248, 113, 113),
+    };
+    let (cx, cy, r) = (dot_d as f32 / 2.0 - 0.5, h as f32 / 2.0 - 0.5, dot_d as f32 / 2.0 - 1.0);
+    for y in 0..h {
+        for x in 0..dot_d {
+            let d = ((x as f32 - cx).powi(2) + (y as f32 - cy).powi(2)).sqrt() - r;
+            put(x, y, dot_rgb, (1.0 - d).clamp(0.0, 1.0));
+        }
+    }
+    let last: Vec<f64> = samples.iter().rev().take(12).rev().copied().collect();
+    if last.len() >= 2 {
+        let x0 = (dot_d + gap) as f32;
+        let (top, bottom) = (4.0f32, h as f32 - 4.0);
+        let pts: Vec<(f32, f32)> = last
+            .iter()
+            .enumerate()
+            .map(|(i, v)| {
+                let x = x0 + i as f32 * (line_w as f32 - 1.0) / (last.len() - 1) as f32;
+                let y = bottom - (v.clamp(0.0, 100.0) as f32 / 100.0) * (bottom - top);
+                (x, y)
+            })
+            .collect();
+        let violet = (167u8, 139u8, 250u8);
+        // Anti-aliased thick line: distance from each pixel to the nearest segment.
+        for y in 0..h {
+            for x in dot_d + gap..w {
+                let p = (x as f32, y as f32);
+                let mut best = f32::MAX;
+                for s in pts.windows(2) {
+                    let (a, b) = (s[0], s[1]);
+                    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+                    let t = (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+                    let d = ((p.0 - a.0 - t * dx).powi(2) + (p.1 - a.1 - t * dy).powi(2)).sqrt();
+                    best = best.min(d);
+                }
+                put(x, y, violet, (2.2 - best).clamp(0.0, 1.0));
+            }
+        }
+    }
+    Image::new_owned(px, w as u32, h as u32)
+}
+
 fn gb(v: &Value) -> String {
     v.as_f64().map(|b| format!("{:.1} GB", b / (1u64 << 30) as f64)).unwrap_or_else(|| "–".into())
 }
 
 pub struct Snapshot {
     pub light: Light,
+    /// GPU load now (None when the PC didn't answer) and over the last minute.
+    pub gpu_pct: Option<f64>,
+    pub gpu_history: Vec<f64>,
     pub status: String,
     pub gpu: String,
     pub ram: String,
@@ -90,7 +152,12 @@ pub fn summarize(
                 "No job running".into()
             }
         });
-    Snapshot { light, status: status.into(), gpu: gpu_line, ram, job }
+    let gpu_pct = g.and_then(|g| g["utilization"].as_f64());
+    let gpu_history: Vec<f64> = gpu
+        .and_then(|g| g["history"].as_array())
+        .map(|a| a.iter().filter_map(|v| v.as_f64()).collect())
+        .unwrap_or_default();
+    Snapshot { light, gpu_pct, gpu_history, status: status.into(), gpu: gpu_line, ram, job }
 }
 
 fn snapshot() -> Snapshot {
@@ -162,10 +229,25 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
     }
 
     TrayIconBuilder::with_id("main")
-        .icon(dot(Light::Red))
+        .icon(if cfg!(target_os = "macos") { sparkline_icon(Light::Red, &[]) } else { dot(Light::Red) })
+        .icon_as_template(false)
         .tooltip("PC Bridge")
         .menu(&menu)
-        .show_menu_on_left_click(true)
+        // Mac: a click opens the glass panel, a right-click (or Control-click) the plain menu.
+        .show_menu_on_left_click(!cfg!(target_os = "macos"))
+        .on_tray_icon_event(|tray, event| {
+            if let tauri::tray::TrayIconEvent::Click {
+                rect,
+                button: tauri::tray::MouseButton::Left,
+                button_state: tauri::tray::MouseButtonState::Up,
+                ..
+            } = event
+            {
+                if cfg!(target_os = "macos") {
+                    toggle_panel(tray.app_handle(), rect);
+                }
+            }
+        })
         .on_menu_event(|app, event| match event.id.as_ref() {
             "open" => show_main(app),
             "quit" => app.exit(0),
@@ -191,12 +273,107 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
             let _ = items.job.set_text(&s.job);
         }
         if let Some(tray) = handle.tray_by_id("main") {
-            let _ = tray.set_icon(Some(dot(s.light)));
+            if cfg!(target_os = "macos") {
+                let _ = tray.set_icon(Some(sparkline_icon(s.light, &s.gpu_history)));
+                let _ = tray.set_title(s.gpu_pct.map(|p| format!("{p:.0}%")));
+            } else {
+                let _ = tray.set_icon(Some(dot(s.light)));
+            }
             let _ = tray.set_tooltip(Some(format!("PC Bridge — {}", s.status)));
         }
-        std::thread::sleep(Duration::from_secs(10));
+        // Mac: often enough for the menu bar graph (the PC samples its GPU every second).
+        std::thread::sleep(Duration::from_secs(if cfg!(target_os = "macos") { 5 } else { 10 }));
     });
     Ok(())
+}
+
+// ---------------------------------------------------------------- Menu bar panel (Mac)
+
+/// Width of the glass panel in points, plus room around it for its shadow.
+const PANEL_W: f64 = 384.0;
+const PANEL_MARGIN: f64 = 24.0;
+
+/// Open the panel under the menu bar icon, or close it when it is already open.
+pub fn toggle_panel(app: &AppHandle, icon: tauri::Rect) {
+    if let Some(w) = app.get_webview_window("panel") {
+        if w.is_visible().unwrap_or(false) {
+            let _ = w.hide();
+            return;
+        }
+        place_panel(&w, icon);
+        let _ = w.show();
+        let _ = w.set_focus();
+        let _ = w.emit("panel-opened", ());
+        return;
+    }
+    let built = tauri::WebviewWindowBuilder::new(app, "panel", tauri::WebviewUrl::App("panel.html".into()))
+        .title("PC Bridge")
+        .inner_size(PANEL_W + PANEL_MARGIN * 2.0, 640.0)
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .resizable(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .visible(false)
+        .focused(true)
+        .build();
+    if let Ok(w) = built {
+        place_panel(&w, icon);
+        let _ = w.show();
+        let _ = w.set_focus();
+        let hide = w.clone();
+        w.on_window_event(move |e| {
+            if let tauri::WindowEvent::Focused(false) = e {
+                let _ = hide.hide();
+            }
+        });
+    }
+}
+
+/// Top right corner of the panel under the icon: 8 points below the menu bar, kept on screen.
+fn place_panel(w: &tauri::WebviewWindow, icon: tauri::Rect) {
+    let scale = w.scale_factor().unwrap_or(2.0);
+    let pos = icon.position.to_logical::<f64>(scale);
+    let size = icon.size.to_logical::<f64>(scale);
+    let total_w = PANEL_W + PANEL_MARGIN * 2.0;
+    let mut x = pos.x + size.width / 2.0 - total_w / 2.0;
+    if let Ok(Some(m)) = w.current_monitor() {
+        let mpos = m.position().to_logical::<f64>(scale);
+        let msize = m.size().to_logical::<f64>(scale);
+        // 14 points from the right edge of the screen, like the design.
+        x = x.min(mpos.x + msize.width - 14.0 - PANEL_W - PANEL_MARGIN).max(mpos.x);
+    }
+    let y = pos.y + size.height + 8.0 - PANEL_MARGIN;
+    let _ = w.set_position(tauri::LogicalPosition::new(x, y));
+}
+
+#[tauri::command]
+pub fn panel_resize(height: f64, window: tauri::WebviewWindow) {
+    let _ = window.set_size(tauri::LogicalSize::new(PANEL_W + PANEL_MARGIN * 2.0, height + PANEL_MARGIN * 2.0));
+}
+
+#[tauri::command]
+pub fn panel_hide(window: tauri::WebviewWindow) {
+    let _ = window.hide();
+}
+
+/// The page the main window should show next (set by the panel's Jobs and Settings buttons).
+static PENDING_TAB: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+#[tauri::command]
+pub fn open_main_at(tab: String, app: AppHandle) {
+    *PENDING_TAB.lock().unwrap() = Some(tab.clone());
+    if let Some(p) = app.get_webview_window("panel") {
+        let _ = p.hide();
+    }
+    show_main(&app);
+    let _ = app.emit_to("main", "open-tab", tab);
+}
+
+#[tauri::command]
+pub fn take_pending_tab() -> Option<String> {
+    PENDING_TAB.lock().unwrap().take()
 }
 
 pub fn refresh_pause_item(app: &AppHandle, redirect_enabled: bool) {

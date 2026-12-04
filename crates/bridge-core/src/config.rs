@@ -28,6 +28,9 @@ pub struct BridgeConfig {
     pub shared_folders: Vec<SharedFolder>,
     /// Master switch: when false every shim runs locally.
     pub redirect_enabled: bool,
+    /// With redirecting on: send every heavy job to the PC, even when the Mac would be quicker
+    /// (the "PC" choice of the Auto / PC / Mac switch). Light commands still run on the Mac.
+    pub always_pc: bool,
     /// Measured Mac<->PC throughput in megabits per second.
     pub measured_mbps: f64,
     /// Seconds to wait for outputs to appear via Syncthing before pulling directly.
@@ -55,6 +58,7 @@ impl Default for BridgeConfig {
             pc_mac_address: String::new(),
             shared_folders: vec![],
             redirect_enabled: true,
+            always_pc: false,
             measured_mbps: 300.0,
             sync_wait_secs: 3,
             notify_on_fallback: true,

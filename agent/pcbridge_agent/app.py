@@ -12,6 +12,7 @@ import os
 import platform
 import shutil
 import socket
+import subprocess
 import time
 import urllib.error
 import urllib.parse
@@ -31,7 +32,7 @@ from ._build import BUILD
 from .cache import ResultCache, cache_key
 from .cleanup import cleanup_old
 from .config import PathOutsideRoot, Settings, check_argv_paths, resolve_claude, safe_path
-from .gpu import query_gpus
+from .gpu import GpuHistory, query_gpus
 from .jobs import TERMINAL, Job, JobQueue, exit_event
 from .memory import memory_info
 from .pairing import PairingStore
@@ -77,6 +78,7 @@ class RunRequest(BaseModel):
     cache: bool = True
     env: dict[str, str] = Field(default_factory=dict)
     stream: bool = True
+    reason: str = ""  # why the Mac sent it here, shown on the job's card
 
 
 class DelegateRequest(BaseModel):
@@ -121,6 +123,12 @@ class ComfyRequest(BaseModel):
 def _mac_address() -> str:
     n = uuid.getnode()
     return ":".join(f"{(n >> s) & 0xFF:02x}" for s in range(40, -1, -8))
+
+
+def _quick_json(url: str) -> Any:
+    """GET a local service's JSON with a one-second limit (for status lines, never for jobs)."""
+    with urllib.request.urlopen(url, timeout=1) as resp:
+        return json.loads(resp.read() or b"null")
 
 
 def _http_json(url: str, body: dict | None = None, timeout: float = 600) -> Any:
@@ -328,7 +336,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/pair/code", dependencies=[Depends(auth)])
     async def pair_code():
-        return {"code": pairing.ensure_code()}
+        code = pairing.ensure_code()
+        cur = pairing.current_code() or {}
+        left = max(0, int(float(cur.get("expires", 0)) - pairing.clock())) if cur else 15 * 60
+        return {"code": code, "expires_in": left}
 
     peer_memory: dict[str, Any] = {}
 
@@ -342,12 +353,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         found["pytorch"] = bool(torch_seen["ok"])
         return found
 
-    slow: dict[str, Any] = {"at": -math.inf, "cache_bytes": 0, "tools": {}, "task": None}
+    def docker_running() -> int | None:
+        """How many Docker containers are running (None when Docker isn't installed or isn't started)."""
+        exe = shutil.which("docker")
+        if not exe:
+            return None
+        try:
+            out = subprocess.run([exe, "ps", "-q"], capture_output=True, text=True, timeout=5)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        return len(out.stdout.split()) if out.returncode == 0 else None
+
+    slow: dict[str, Any] = {"at": -math.inf, "cache_bytes": 0, "tools": {}, "docker": None, "task": None}
 
     async def refresh_slow() -> None:
         try:
-            cache_bytes, tools = await asyncio.to_thread(lambda: (cache.size(), tools_present()))
-            slow.update(cache_bytes=cache_bytes, tools=tools, at=time.monotonic())
+            cache_bytes, tools, docker = await asyncio.to_thread(
+                lambda: (cache.size(), tools_present(), docker_running())
+            )
+            slow.update(cache_bytes=cache_bytes, tools=tools, docker=docker, at=time.monotonic())
         except Exception as exc:  # noqa: BLE001 - keep the last answer; try again next time
             log.warning("status refresh failed: %s", exc)
             slow["at"] = time.monotonic()
@@ -359,11 +383,32 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             slow["task"] = asyncio.create_task(refresh_slow())
         return slow["cache_bytes"], slow["tools"]
 
+    def warm_now() -> list[dict]:
+        """What is loaded and ready on this PC right now: Ollama models in memory, ComfyUI, Docker."""
+        out: list[dict] = []
+        try:
+            loaded = _quick_json("http://127.0.0.1:11434/api/ps") or {}
+            for m in loaded.get("models", []):
+                name = m.get("name") or m.get("model")
+                if name:
+                    out.append({"kind": "ollama", "label": f"Ollama · {name}"})
+        except (urllib.error.URLError, OSError, ValueError):
+            pass
+        try:
+            _quick_json(f"{COMFY_URL}/system_stats")
+            out.append({"kind": "comfy", "label": "ComfyUI · ready"})
+        except (urllib.error.URLError, OSError, ValueError):
+            pass
+        if slow.get("docker"):
+            out.append({"kind": "docker", "label": f"Docker · {slow['docker']} running"})
+        return out
+
     @app.get("/status", dependencies=[Depends(auth)])
     async def status():
         running = [queue.jobs[j].summary() for j in queue.running if j in queue.jobs]
         mem = await asyncio.to_thread(memory_info)
         cache_bytes, tools = await slow_status()
+        warm_list = await asyncio.to_thread(warm_now)
         return {
             "ok": True,
             "hostname": socket.gethostname(),
@@ -380,6 +425,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "tools": tools,
             "devices": pairing.devices(),
             "peer_memory": peer_memory or None,
+            "warm": warm_list,
         }
 
     @app.post("/keep-awake", dependencies=[Depends(auth)])
@@ -396,9 +442,34 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         peer_memory["ts"] = time.time()
         return {"ok": True}
 
+    gpu_hist = GpuHistory()
+    gpu_watch: dict[str, Any] = {"task": None}
+
+    async def read_gpu() -> dict:
+        result = await asyncio.to_thread(query_gpus, settings.nvidia_smi_cmd)
+        gpu_hist.add(result, time.monotonic())
+        gpu_hist.cmd = settings.nvidia_smi_cmd
+        return result
+
+    async def watch_gpu() -> None:
+        # One reading a second while an app is showing the GPU graph, then stop (nvidia-smi isn't free).
+        while time.monotonic() < gpu_hist.watched_until:
+            try:
+                await read_gpu()
+            except Exception as exc:  # noqa: BLE001 - keep sampling
+                log.debug("gpu sample failed: %s", exc)
+            await asyncio.sleep(1.0)
+
     @app.get("/gpu", dependencies=[Depends(auth)])
     async def gpu():
-        return await asyncio.to_thread(query_gpus, settings.nvidia_smi_cmd)
+        now = time.monotonic()
+        gpu_hist.watched_until = now + GpuHistory.WATCH_S
+        if not (gpu_watch["task"] and not gpu_watch["task"].done()):
+            gpu_watch["task"] = asyncio.create_task(watch_gpu())
+        same_cmd = gpu_hist.cmd == settings.nvidia_smi_cmd
+        fresh = gpu_hist.last is not None and now - gpu_hist.last_at < 1.0 and same_cmd
+        result = gpu_hist.last if fresh else await read_gpu()
+        return {**result, "history": gpu_hist.values(time.monotonic())}
 
     @app.get("/memory", dependencies=[Depends(auth)])
     async def memory():
@@ -455,6 +526,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         inputs = [p for p in inputs if p.is_file()]
 
         job = queue.create("run", req.name or prog, req.argv, cwd, gpu=req.gpu, env=req.env)
+        job.reason = req.reason[:200]
         if req.cache and inputs:
             key = await asyncio.to_thread(cache_key, req.argv, inputs)
             restored = await asyncio.to_thread(cache.get, key)

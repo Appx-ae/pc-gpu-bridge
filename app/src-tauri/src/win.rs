@@ -608,9 +608,10 @@ pub async fn win_pairing_code(fresh: bool) -> Result<Value, String> {
     blocking(move || {
         let c = local_client().ok_or("The agent isn't installed yet")?;
         let v = if fresh { c.post_json("/pair/new", &json!({})) } else { c.get_json("/pair/code", 8) };
-        let code = v.map_err(|e| e.to_string())?["code"].as_str().unwrap_or("").to_string();
+        let v = v.map_err(|e| e.to_string())?;
+        let code = v["code"].as_str().unwrap_or("").to_string();
         let ts = tailscale_status();
-        Ok(json!({"code": code, "pc_name": ts["self_name"], "pc_ip": ts["self_ip"]}))
+        Ok(json!({"code": code, "expires_in": v["expires_in"], "pc_name": ts["self_name"], "pc_ip": ts["self_ip"]}))
     })
     .await
 }

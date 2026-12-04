@@ -82,6 +82,7 @@ class Job:
     finished: float | None = None
     outputs: list[str] = field(default_factory=list)
     cached: bool = False
+    reason: str = ""  # why the Mac sent it to the PC
     events: list[dict] = field(default_factory=list)
     _changed: asyncio.Event = field(default_factory=asyncio.Event, repr=False)
     _proc: asyncio.subprocess.Process | None = field(default=None, repr=False)
@@ -133,6 +134,8 @@ class Job:
             "cached": self.cached,
             "folder": str(self.folder),
             "missing": self._missing or None,
+            "reason": self.reason or None,
+            "queued": self.queued,
             "restart_needed": self._restart,
         }
 
@@ -494,6 +497,7 @@ class JobQueue:
                     finished=data.get("finished"),
                     outputs=list(data.get("outputs") or []),
                     cached=bool(data.get("cached")),
+                    reason=str(data.get("reason") or ""),
                 )
                 if job.started and data.get("duration") is not None:
                     job.exited = job.started + float(data["duration"])

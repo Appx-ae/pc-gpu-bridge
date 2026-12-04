@@ -328,6 +328,7 @@ pub fn call_tool(engine: &Engine, name: &str, args: &Value) -> Value {
                 name: Some(cmd.chars().take(40).collect()),
                 gpu: true,
                 cache: false,
+                reason: "Claude asked to run it on the PC".into(),
                 ..Default::default()
             };
             let mut log = String::new();

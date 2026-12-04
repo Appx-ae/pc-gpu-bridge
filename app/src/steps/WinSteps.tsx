@@ -370,28 +370,56 @@ function PowerStep({ setDone }: StepCtx) {
 }
 
 function PairCodeStep({ setDone }: StepCtx) {
-  const [info, setInfo] = useState<{ code: string; pc_name: string; pc_ip: string } | null>(null);
+  const [info, setInfo] = useState<{ code: string; pc_name: string; pc_ip: string; expires_in?: number } | null>(null);
   const [err, setErr] = useState("");
+  const [until, setUntil] = useState(0);
+  const [now, setNow] = useState(() => Date.now() / 1000);
   const load = (fresh: boolean) =>
-    api.winPairingCode(fresh).then(setInfo).catch((e) => setErr(errText(e)));
+    api
+      .winPairingCode(fresh)
+      .then((i) => {
+        setInfo(i);
+        setUntil(Date.now() / 1000 + (i.expires_in ?? 900));
+      })
+      .catch((e) => setErr(errText(e)));
   useEffect(() => {
     load(false);
     setDone(true);
+    const t = setInterval(() => setNow(Date.now() / 1000), 1000);
+    return () => clearInterval(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  const left = Math.max(0, Math.round(until - now));
+  const total = info?.expires_in ?? 900;
+  // A new code once this one runs out, so the screen never shows a dead code.
+  useEffect(() => {
+    if (info && left === 0) load(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [left === 0]);
+  if (!info) {
+    return (
+      <CheckResult state={err ? { status: "fail", message: err, fix: "Go back to “Install the tools” and make sure the PC Bridge helper is installed." } : { status: "running", message: "Getting a code…" }} />
+    );
+  }
+  const deg = Math.round((left / Math.max(1, total)) * 360);
   return (
-    <div className="prose center">
-      {info ? (
-        <>
-          <p>On your Mac, open PC Bridge and enter this code when asked:</p>
-          <div className="pair-code">{info.code.slice(0, 3)} {info.code.slice(3)}</div>
-          <p>Your PC's name on Tailscale: <strong>{info.pc_name}</strong></p>
-          <p className="muted small">The code works once and expires after 15 minutes.</p>
-          <button className="btn ghost" onClick={() => load(true)}>Get a new code</button>
-        </>
-      ) : (
-        <CheckResult state={err ? { status: "fail", message: err, fix: "Go back to step 4 and make sure the PC Bridge helper is installed." } : { status: "running", message: "Getting a code…" }} />
-      )}
+    <div className="stack">
+      <div style={{ display: "flex", alignItems: "center", gap: 16, marginTop: 4 }}>
+        <div className="digits" key={info.code} role="img" aria-label={`Pairing code ${info.code.split("").join(" ")}`}>
+          {info.code.split("").map((d, i) => (
+            <span key={i} className="digit pb-glass pb-flip" style={{ animationDelay: `${i * 0.08}s` }}>{d}</span>
+          ))}
+        </div>
+        <span className="ring" style={{ background: `conic-gradient(#a78bfa ${deg}deg, rgba(255,255,255,.12) 0)` }} title="Time left on this code">
+          <span>{Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")}</span>
+        </span>
+      </div>
+      <p className="muted small">
+        On your Mac, open PC Bridge and type this code. This PC is <strong>{info.pc_name}</strong> on Tailscale. The code works once.
+      </p>
+      <div>
+        <button className="wiz-btn" onClick={() => load(true)}>Get a new code</button>
+      </div>
     </div>
   );
 }

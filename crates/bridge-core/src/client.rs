@@ -32,6 +32,9 @@ pub struct RunRequest {
     pub cache: bool,
     #[serde(default)]
     pub env: std::collections::HashMap<String, String>,
+    /// Why the Mac sent it to the PC, shown on the job's card ("Video encode runs on the GPU").
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub reason: String,
 }
 
 #[derive(Debug, Clone, Default)]

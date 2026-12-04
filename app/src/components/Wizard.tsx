@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (c) 2026 walidriachy
 import { useCallback, useState, type ReactNode } from "react";
-import { Icon } from "./ui";
 
 /**
  * Every wizard step has: what we're doing (one sentence), why it's needed (plain words),
@@ -23,18 +22,79 @@ export interface StepCtx {
   next: () => void;
 }
 
+/** Left rail: the two computers, the link between them, and the checklist of real steps. */
+function Rail({ steps, index, platform }: { steps: StepDef[]; index: number; platform: "macos" | "windows" }) {
+  const at = (id: string) => steps.findIndex((s) => s.id === id);
+  const ts = at("tailscale");
+  const pair = at("pair");
+  const linked = pair >= 0 && index > pair;
+  const thisLit = ts >= 0 && index > ts;
+  const onMac = platform !== "windows";
+  const macLit = onMac ? thisLit : linked;
+  const pcLit = onMac ? linked : thisLit;
+  const last = index === steps.length - 1;
+  const [chip, tone] = linked
+    ? ["Linked", "ok"]
+    : index === pair
+      ? [onMac ? "Waiting for the code" : "Waiting for your Mac", "wait"]
+      : thisLit
+        ? ["Private link ready", "wait"]
+        : ["Not connected yet", "dim"];
+  const ring = (lit: boolean, strong = false) => ({
+    borderColor: lit ? (linked ? "#34d399" : "#a78bfa") : strong ? "rgba(255,255,255,.5)" : "rgba(255,255,255,.3)",
+    boxShadow: lit ? `0 0 30px ${linked ? "rgba(52,211,153,.45)" : "rgba(167,139,250,.45)"}` : "none",
+  });
+  return (
+    <aside className="rail" aria-label="Setup progress">
+      <div className="devs" aria-hidden>
+        <div className="col">
+          <span className="dev mac" style={ring(macLit, true)} />
+          <span className="base" />
+          <span className="lbl">{onMac ? "This Mac" : "Your Mac"}</span>
+        </div>
+        <div className="link">{linked && <span className="pb-beam" />}</div>
+        <div className="col">
+          <span className={linked && last ? "dev pc pb-halo" : "dev pc"} style={ring(pcLit)} />
+          <span className="lbl">{onMac ? "Your PC" : "This PC"}</span>
+        </div>
+      </div>
+      <span className={`wiz-chip ${tone}`} role="status">{chip}</span>
+      <ol className={steps.length > 6 ? "checks many" : "checks"}>
+        {steps.map((s, i) => {
+          const past = i < index;
+          const cur = i === index;
+          return (
+            <li key={s.id} className="c" style={{ opacity: past || cur ? 1 : 0.5 }} aria-current={cur ? "step" : undefined}>
+              <span
+                className="m"
+                style={{
+                  background: past ? "rgba(52,211,153,.2)" : cur ? "#a78bfa" : "rgba(255,255,255,.1)",
+                  color: past ? "#6ee7b7" : cur ? "#fff" : "rgba(255,255,255,.7)",
+                }}
+              >
+                {past ? "✓" : i + 1}
+              </span>
+              <span className="ell">{s.title}</span>
+            </li>
+          );
+        })}
+      </ol>
+    </aside>
+  );
+}
+
 export function Wizard({
   steps,
   start,
   onStep,
   onFinish,
-  appName,
+  platform,
 }: {
   steps: StepDef[];
   start: number;
   onStep: (i: number) => void;
   onFinish: () => void;
-  appName: string;
+  platform: "macos" | "windows";
 }) {
   const [index, setIndex] = useState(Math.min(start, steps.length - 1));
   const [doneMap, setDoneMap] = useState<Record<string, boolean>>({});
@@ -55,60 +115,32 @@ export function Wizard({
   const next = () => (last ? onFinish() : go(index + 1));
 
   return (
-    <div className="wizard">
-      <div className="card wizard-card">
-        <header className="wizard-head">
-          <div className="wizard-top">
-            <div className="sb-brand">
-              <span className="emblem"><Icon name="bridge" size={20} /></span>
-              <div className="wordmark">
-                <strong>{appName}</strong>
-                <span className="kicker">SETUP</span>
-              </div>
-            </div>
-            <div className="progress-label">
-              Step <b>{String(index + 1).padStart(2, "0")}</b> / {String(steps.length).padStart(2, "0")}
-            </div>
-          </div>
-          <ol className="steps-bar">
-            {steps.map((s, i) => (
-              <li key={s.id} className={i === index ? "current" : i < index ? "past" : ""} title={s.title}>
-                <span className="n">{i < index ? <Icon name="check" size={13} /> : i + 1}</span>
-                {i < steps.length - 1 && <span className="seg" />}
-              </li>
-            ))}
-          </ol>
-        </header>
-
-        <main className="wizard-body">
+    <div className="v2-wiz-screen">
+      <div className="v2-wiz-drag" data-tauri-drag-region />
+      <div className="v2-wiz pb-glass pb-rise">
+        <Rail steps={steps} index={index} platform={platform} />
+        <main className="body" key={step.id}>
+          <span className="stepno">Step {index + 1} of {steps.length}</span>
           <h1>{step.title}</h1>
-          <div className="whatwhy">
-            <p>
-              <span className="tag">What</span> <span>{step.what}</span>
-            </p>
-            <p>
-              <span className="tag why">Why</span> <span>{step.why}</span>
-            </p>
-          </div>
-          <div className="step-content">{step.body({ setDone, done, next })}</div>
-        </main>
-
-        <footer className="wizard-foot">
-          <button className="btn ghost" disabled={index === 0} onClick={() => go(index - 1)}>
-            <Icon name="left" size={15} /> Back
-          </button>
-          <span className="muted small">You can close the app any time. It remembers where you were.</span>
-          <div className="row">
-            {step.optional && !done && (
-              <button className="btn ghost" onClick={next}>
-                Skip for now
-              </button>
-            )}
-            <button className="btn primary" disabled={!done && !step.optional} onClick={next}>
-              {last ? "Finish" : "Continue"} <Icon name={last ? "check" : "right"} size={15} />
+          <p className="lead">{step.what}</p>
+          <div className="content pb-rise">{step.body({ setDone, done, next })}</div>
+          <p className="why-box"><b>Why:</b> {step.why}</p>
+          <nav className="nav">
+            <button className="wiz-btn" disabled={index === 0} onClick={() => go(index - 1)}>
+              Back
             </button>
-          </div>
-        </footer>
+            <div className="row">
+              {step.optional && !done && (
+                <button className="wiz-btn skip" onClick={next}>
+                  Skip for now
+                </button>
+              )}
+              <button className={last ? "wiz-btn go ok" : "wiz-btn go"} disabled={!done && !step.optional} onClick={next}>
+                {last ? "Start using PC Bridge" : "Continue"}
+              </button>
+            </div>
+          </nav>
+        </main>
       </div>
     </div>
   );

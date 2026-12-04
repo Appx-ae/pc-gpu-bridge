@@ -172,6 +172,8 @@ pub struct JobRecord<'a> {
     pub name: &'a str,
     pub pc_job_id: Option<&'a str>,
     pub folder: Option<&'a str>,
+    /// Why it ran where it did, in plain words ("Video encode runs on the GPU").
+    pub reason: &'a str,
 }
 
 impl<'a> JobRecord<'a> {
@@ -201,6 +203,7 @@ impl<'a> JobRecord<'a> {
             name,
             pc_job_id: None,
             folder: None,
+            reason: "",
         }
     }
 }
@@ -275,6 +278,7 @@ impl History {
             ("approx", "INTEGER NOT NULL DEFAULT 0"),
             // Existing rows get 1: their PC times are round trips, not compute time.
             ("schema_ver", "INTEGER NOT NULL DEFAULT 1"),
+            ("reason", "TEXT"),
         ];
         for (col, ty) in ADDED {
             if existing.iter().any(|c| c == col) {
@@ -295,8 +299,8 @@ impl History {
         let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
         self.conn.execute(
             "INSERT INTO jobs (ts, tool, kind, target, input_bytes, seconds, exit_code, name, pc_job_id, folder,
-                               signature, compute_secs, queue_secs, transfer_secs, cached, approx, schema_ver)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+                               signature, compute_secs, queue_secs, transfer_secs, cached, approx, schema_ver, reason)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
             params![
                 ts,
                 r.tool,
@@ -314,7 +318,8 @@ impl History {
                 r.transfer_secs,
                 r.cached,
                 r.approx,
-                SCHEMA_VER
+                SCHEMA_VER,
+                (!r.reason.is_empty()).then_some(r.reason)
             ],
         )?;
         Ok(())
@@ -414,7 +419,7 @@ impl History {
     pub fn recent(&self, limit: u32) -> Vec<serde_json::Value> {
         let Ok(mut stmt) = self.conn.prepare(
             "SELECT ts, tool, kind, target, input_bytes, seconds, exit_code, name, pc_job_id, folder,
-                    signature, compute_secs, queue_secs, transfer_secs, cached, approx
+                    signature, compute_secs, queue_secs, transfer_secs, cached, approx, reason
              FROM jobs ORDER BY ts DESC, id DESC LIMIT ?1",
         ) else {
             return vec![];
@@ -428,7 +433,7 @@ impl History {
                 "folder": r.get::<_, Option<String>>(9)?, "signature": r.get::<_, Option<String>>(10)?,
                 "compute_secs": r.get::<_, Option<f64>>(11)?, "queue_secs": r.get::<_, Option<f64>>(12)?,
                 "transfer_secs": r.get::<_, Option<f64>>(13)?, "cached": r.get::<_, bool>(14)?,
-                "approx": r.get::<_, bool>(15)?,
+                "approx": r.get::<_, bool>(15)?, "reason": r.get::<_, Option<String>>(16)?,
             }))
         })
         .map(|rows| rows.filter_map(Result::ok).collect())
@@ -752,9 +757,12 @@ mod tests {
         h.record(&JobRecord { signature: "ffmpeg:libx264", ..run("ffmpeg", Target::Pc, 1, 2.0) }).unwrap();
         let row = &h.recent(1)[0];
         assert_eq!((row["signature"].as_str(), row["compute_secs"].as_f64()), (Some("ffmpeg:libx264"), Some(2.0)));
-        assert_eq!(h.recent(100)[6]["compute_secs"], serde_json::Value::Null);
+        assert_eq!(row["reason"], serde_json::Value::Null);
+        h.record(&JobRecord { reason: "Video encode runs on the GPU", ..run("ffmpeg", Target::Pc, 1, 2.0) }).unwrap();
+        assert_eq!(h.recent(1)[0]["reason"], "Video encode runs on the GPU");
+        assert_eq!(h.recent(100)[7]["compute_secs"], serde_json::Value::Null);
         let cols: i64 = h.conn.query_row("SELECT COUNT(*) FROM pragma_table_info('jobs')", [], |r| r.get(0)).unwrap();
-        assert_eq!(cols, 18);
+        assert_eq!(cols, 19);
     }
 
     fn py(sig: &str, target: Target, kb: u64, compute: f64) -> JobRecord<'_> {

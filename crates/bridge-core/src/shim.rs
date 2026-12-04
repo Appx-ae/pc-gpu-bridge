@@ -431,6 +431,7 @@ impl Engine {
             let name = format!("{tool} {}", args.join(" "));
             let _ = h.record(&JobRecord {
                 signature: &plan.signature,
+                reason: &reason,
                 ..JobRecord::new(&tool_l, plan.class.kind, Target::Mac, plan.input_bytes, seconds, code, &name)
             });
         }
@@ -513,7 +514,7 @@ impl Engine {
         // Decide before waking: if the PC is asleep and the Mac would be quicker even without the
         // wake-up, don't wake it at all.
         let probe = self.client.as_ref().map(|c| c.status());
-        if force.is_none() {
+        if force.is_none() && !self.cfg.always_pc {
             if let Some(Err(e)) = &probe {
                 if !matches!(e, ClientError::Unauthorized) && self.can_wake() {
                     let asleep = self.decide(&tool_l, &plan, None, false);
@@ -552,10 +553,23 @@ impl Engine {
         };
 
         let decision = self.decide(&tool_l, &plan, Some(&status), was_awake);
-        if force.is_none() && decision.target == Target::Mac {
+        if force.is_none() && decision.target == Target::Mac && !self.cfg.always_pc {
             return self.local_fallback(tool, args, cwd, decision.reason.clone(), Some(decision), Some(&plan));
         }
-        match self.run_on_pc(&tool_l, &plan, args, cwd, scan.as_ref(), io) {
+        // Honest about why: when the PC was asked for but the router would have kept it here.
+        let why_pc = if force == Some(Target::Pc) && decision.target == Target::Mac {
+            format!(
+                "Sent to the PC as asked (the Mac might have been quicker: ~{:.0}s vs ~{:.0}s via the PC)",
+                decision.mac_est_secs, decision.pc_est_secs
+            )
+        } else if force.is_none() && self.cfg.always_pc && decision.target == Target::Mac {
+            "Route is set to PC, so it went to the PC".to_string()
+        } else if force == Some(Target::Pc) {
+            format!("Sent to the PC as asked. {}", decision.reason)
+        } else {
+            decision.reason.clone()
+        };
+        match self.run_on_pc(&tool_l, &plan, args, cwd, scan.as_ref(), &why_pc, io) {
             // The PC accepted the job: whatever happened there (including "program not installed on
             // the PC", reported in `r.missing`) is the result. It is never run again on the Mac.
             Ok((mut r, t)) => {
@@ -578,17 +592,7 @@ impl Engine {
                         return self.local_fallback(tool, args, cwd, why, Some(decision), Some(&plan));
                     }
                 }
-                // Honest about why: when the PC was asked for but the router would have kept it here.
-                r.reason = if force == Some(Target::Pc) && decision.target == Target::Mac {
-                    format!(
-                        "Sent to the PC as asked (the Mac might have been quicker: ~{:.0}s vs ~{:.0}s via the PC)",
-                        decision.mac_est_secs, decision.pc_est_secs
-                    )
-                } else if force == Some(Target::Pc) {
-                    format!("Sent to the PC as asked. {}", decision.reason)
-                } else {
-                    decision.reason.clone()
-                };
+                r.reason = why_pc.clone();
                 self.notify_finished(&format!("{tool} {}", args.join(" ")), r.seconds, r.exit_code);
                 r.decision = Some(decision);
                 if let Some(h) = &self.history {
@@ -603,6 +607,7 @@ impl Engine {
                         cached: t.cached,
                         approx: !t.exact,
                         pc_job_id: r.job_id.as_deref(),
+                        reason: &r.reason,
                         ..JobRecord::new(
                             &tool_l,
                             plan.class.kind,
@@ -763,6 +768,7 @@ impl Engine {
                 inputs: vec![],
                 cache: false,
                 env: Default::default(),
+                reason: "Installs the project's packages on the PC first".into(),
             };
             let outcome = client.run(&req, |ev| {
                 if let Some(d) = ev["data"].as_str() {
@@ -779,6 +785,7 @@ impl Engine {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)] // the reason travels with the job, so it joins the other inputs
     fn run_on_pc(
         &self,
         tool: &str,
@@ -786,6 +793,7 @@ impl Engine {
         args: &[String],
         cwd: &Path,
         scan: Option<&crate::prepare::FolderScan>,
+        reason: &str,
         io: &mut dyn ShimIo,
     ) -> Result<(ShimResult, PcTiming), ClientError> {
         let client = self.client.as_ref().ok_or_else(|| ClientError::Other("not paired".into()))?;
@@ -816,6 +824,7 @@ impl Engine {
             inputs: plan.inputs.iter().map(|(_, r)| r.clone()).collect(),
             cache: true,
             env: Default::default(),
+            reason: reason.to_string(),
         };
         // Once the PC has accepted the job, never run it a second time on the Mac.
         let mut accepted = false;

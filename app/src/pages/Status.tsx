@@ -1,36 +1,17 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (c) 2026 walidriachy
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { usePoll } from "../lib/poll";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { api, errText, type Platform } from "../lib/api";
-import { duration, gb, jobLabel } from "../lib/format";
-import { Card, Dot, Icon, MemoryCompare, Pill, Toggle, Track } from "../components/ui";
+import { api, errText } from "../lib/api";
+import { gb } from "../lib/format";
+import { jobLabel } from "../lib/format";
+import { useBridge, type Bridge } from "../lib/bridge";
+import { Card, Icon, Pill, Track } from "../components/ui";
+import { Bar, num } from "../components/v2";
 
 export function Checking({ text }: { text: string }) {
   return <p className="muted checking"><span className="spinner" /> {text}</p>;
-}
-
-function GpuCard({ gpu }: { gpu: any }) {
-  const g = gpu?.gpus?.[0];
-  if (!g)
-    return (
-      <Card title="Graphics card" kicker="GPU" icon="chip">
-        <p className="muted">Not available right now.</p>
-      </Card>
-    );
-  const vram = g.vram_total_mb ? g.vram_used_mb / g.vram_total_mb : 0;
-  const temp = Number(g.temperature_c);
-  return (
-    <Card title="Graphics card" kicker="GPU" icon="chip" primary>
-      <div className="gpu-title">
-        <strong className="one-line" title={g.name}>{g.name}</strong>
-        {g.temperature_c != null && <Pill tone={temp >= 83 ? "rose" : temp >= 72 ? "amber" : "teal"}>{g.temperature_c}°C</Pill>}
-      </div>
-      <div className="meter"><span>Utilization</span><Track value={g.utilization / 100} /><span>{g.utilization}%</span></div>
-      <div className="meter"><span>VRAM</span><Track value={vram} /><span>{(g.vram_used_mb / 1024).toFixed(1)} / {(g.vram_total_mb / 1024).toFixed(0)} GB</span></div>
-    </Card>
-  );
 }
 
 function SyncCard({ sync }: { sync: any[] | undefined }) {
@@ -58,26 +39,6 @@ function SyncCard({ sync }: { sync: any[] | undefined }) {
             </p>
           </div>
         ),
-      )}
-    </Card>
-  );
-}
-
-function RunningCard({ pc }: { pc: any }) {
-  const running: any[] = pc?.running || [];
-  return (
-    <Card title="Right now" kicker="ACTIVE JOBS" icon="pulse" actions={running.length > 0 ? <Pill tone="sapphire" spin>{running.length} running</Pill> : undefined}>
-      {running.length === 0 ? (
-        <p className="empty"><Icon name="clock" /> No job running{pc?.waiting ? ` · ${pc.waiting} waiting` : ""}.</p>
-      ) : (
-        running.map((j) => (
-          <div key={j.id} className="job-line">
-            <span className="spinner" />
-            <strong className="job-name" title={j.name}>{jobLabel(j.name)}</strong>
-            <span className="job-time">· {duration(j.duration)}</span>
-            <button className="btn small ghost danger" onClick={() => api.cancelJob(j.id)}>Cancel</button>
-          </div>
-        ))
       )}
     </Card>
   );
@@ -128,131 +89,159 @@ function VersionNote({ pcVersion, macVersion }: { pcVersion?: string; macVersion
   );
 }
 
-type Beam = "live" | "idle" | "off" | "paused";
+/** The curve between the two cards: from the Mac card's right edge to the PC card's left edge. */
+function curve(w: number): string {
+  const a = 220, b = Math.max(a + 200, w - 220);
+  return `M${a} 125 C${a + 180} 20 ${b - 180} 230 ${b} 125`;
+}
+function back(w: number): string {
+  const a = 220, b = Math.max(a + 200, w - 220);
+  return `M${b} 125 C${b - 180} 230 ${a + 180} 20 ${a} 125`;
+}
 
-/** Mac and PC as two nodes joined by a glowing link, with the link's state in the middle. */
-function BridgeHero({
-  left,
-  right,
-  beam,
-  beamLabel,
-  children,
-}: {
-  left: { kicker: string; name: string };
-  right: { kicker: string; name: string };
-  beam: Beam;
-  beamLabel: string;
-  children?: ReactNode;
-}) {
+function pressureLine(p?: string): [string, string] {
+  if (p === "critical") return ["Memory pressure high", "tone-warn"];
+  if (p === "warn") return ["Memory filling up", "tone-warn"];
+  if (p) return ["Memory is fine", "tone-ok"];
+  return ["", ""];
+}
+
+function DeviceLink() {
+  const b = useBridge();
+  const ref = useRef<HTMLDivElement>(null);
+  const [w, setW] = useState(924);
+  const [msg, setMsg] = useState("");
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setW(el.clientWidth));
+    ro.observe(el);
+    setW(el.clientWidth);
+    return () => ro.disconnect();
+  }, []);
+  const win = b.platform === "windows";
+  const live = b.reachable && b.sending;
+  const ramGb = (m: { total_bytes?: number } | null) => (m?.total_bytes ? Math.round(m.total_bytes / 1024 ** 3) : null);
+  const macRam = ramGb(b.macMem);
+  const pcRam = ramGb(b.pcMem);
+  const [macLine, macTone] = pressureLine(b.macMem?.pressure);
+  const macDetail = win ? (macRam ? `${macRam} GB RAM` : "Sends jobs to this PC") : [b.macChip, macRam && `${macRam} GB`].filter(Boolean).join(" · ") || "This Mac";
+  const pcDetail = [b.gpu?.short, b.gpu?.vramTotalGb && `${Math.round(b.gpu.vramTotalGb)} GB`, pcRam && `${pcRam} GB RAM`].filter(Boolean).join(" · ") || (b.loaded ? "Details appear once it answers" : "–");
+  let pcLine: [string, string];
+  if (!b.loaded) pcLine = ["Checking…", "tone-dim"];
+  else if (win) pcLine = b.light === "green" ? ["Ready for jobs from your Mac", "tone-ok"] : b.light === "yellow" ? ["Tailscale is off: the Mac can't reach this PC", "tone-warn"] : ["The PC Bridge helper isn't running", "tone-bad"];
+  else if (b.refused) pcLine = ["Pairing refused · run setup again", "tone-bad"];
+  else if (!b.paired) pcLine = ["Not paired yet", "tone-dim"];
+  else if (!b.reachable) pcLine = ["Asleep or offline · wakes for the next job", "tone-warn"];
+  else if (!b.sending) pcLine = ["Idle · jobs stay on Mac", "tone-dim"];
+  else pcLine = [["Connected", b.link || null].filter(Boolean).join(" · "), "tone-ok"];
   return (
-    <Card className="hero span-all" primary>
-      <div className="hero-link">
-        <div className="node">
-          <span className="node-icon"><Icon name="laptop" size={24} /></span>
-          <div className="node-text">
-            <span className="kicker">{left.kicker}</span>
-            <strong title={left.name}>{left.name}</strong>
-          </div>
+    <div className="v2-link pb-rise" ref={ref}>
+      <svg className="curve" viewBox={`0 0 ${w} 250`} aria-hidden>
+        <path d={curve(w)} fill="none" stroke="rgba(255,255,255,.18)" strokeWidth="2" strokeDasharray="4 8" />
+      </svg>
+      {live && (
+        <div className="packets" aria-hidden>
+          <span className="pb-packet" style={{ offsetPath: `path('${curve(w)}')`, background: "#a78bfa", boxShadow: "0 0 16px #a78bfa" }} />
+          <span className="pb-packet" style={{ offsetPath: `path('${curve(w)}')`, background: "#38bdf8", boxShadow: "0 0 16px #38bdf8", animationDelay: "-.8s" }} />
+          <span className="pb-packet" style={{ offsetPath: `path('${back(w)}')`, background: "#34d399", boxShadow: "0 0 16px #34d399", animationDelay: "-1.6s" }} />
         </div>
-        <div className="beam-wrap">
-          <div className={beam === "live" ? "beam" : `beam ${beam}`} />
-          <span className="beam-label">
-            <Icon name={beam === "live" ? "lock" : beam === "idle" ? "power" : beam === "paused" ? "stop" : "x"} size={12} />
-            {beamLabel}
-          </span>
-        </div>
-        <div className="node right">
-          <div className="node-text">
-            <span className="kicker">{right.kicker}</span>
-            <strong title={right.name}>{right.name}</strong>
-          </div>
-          <span className="node-icon"><Icon name="monitor" size={24} /></span>
-        </div>
+      )}
+      <div className="v2-dev pb-glass">
+        <span className="label-caps">The brain</span>
+        <span className="name ell" title={b.macName}>{win ? "Your Mac" : b.macName || "This Mac"}</span>
+        <span className="detail ell">{macDetail}</span>
+        {macLine && <span className={`line ${macTone}`}>{macLine}</span>}
       </div>
-      {children && <div className="hero-foot">{children}</div>}
-    </Card>
+      <div className={b.reachable ? "v2-dev pb-glass pb-pc-glow" : "v2-dev pb-glass"}>
+        <span className="label-caps">The muscle</span>
+        <span className="name ell" title={b.pcName}>{b.pcName || (b.paired ? "Your PC" : "No PC yet")}</span>
+        <span className="detail ell">{pcDetail}</span>
+        <span className={`line ${pcLine[1]}`} role="status">{pcLine[0]}</span>
+        {!win && b.paired && !b.reachable && !b.refused && b.loaded && (
+          <button className="mini-btn wake pb-press" onClick={() => api.wakePc().then(setMsg).catch((e) => setMsg(errText(e)))}>
+            Wake PC
+          </button>
+        )}
+        {msg && <span className="line tone-dim">{msg}</span>}
+      </div>
+    </div>
   );
 }
 
-function MacStatus() {
-  const { data: s } = usePoll("mac-status", () => api.statusSnapshot(), 5000, (d) => d.reachable);
+function Gauges({ b }: { b: Bridge }) {
+  const g = b.gpu;
+  const used = b.pcMem?.total_bytes && b.pcMem.available_bytes != null ? b.pcMem.total_bytes - b.pcMem.available_bytes : null;
+  const total = b.pcMem?.total_bytes ?? null;
+  const vramPct = g?.vramUsedGb != null && g.vramTotalGb ? (g.vramUsedGb / g.vramTotalGb) * 100 : null;
+  const gauges: [string, string, number | null, string][] = [
+    ["GPU load", num(g?.util, 0, "%"), g?.util ?? null, "#a78bfa"],
+    ["VRAM", num(g?.vramUsedGb, 1, " GB"), vramPct, "#38bdf8"],
+    ["GPU temp", num(g?.temp, 0, "°C"), g?.temp ?? null, "#fbbf24"],
+    ["PC memory", used != null && total ? `${Math.round(used / 1024 ** 3)} / ${Math.round(total / 1024 ** 3)} GB` : "–", used != null && total ? (used / total) * 100 : null, "#34d399"],
+  ];
+  return (
+    <div className="v2-gauges">
+      {gauges.map(([label, value, pct, c], i) => (
+        <div key={label} className="v2-gauge pb-glass pb-rise" style={{ animationDelay: `${0.05 * (i + 1)}s` }}>
+          <span className="lbl">{label}</span>
+          <span className="val">{value}</span>
+          <Bar pct={pct} color={c} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function WhyPanel({ b }: { b: Bridge }) {
+  const rows =
+    b.platform === "windows"
+      ? b.jobs.filter((j) => j.reason).slice(0, 4).map((j) => ({ where: "pc", cmd: jobLabel(j.name), why: j.reason as string }))
+      : b.history.filter((h) => h.reason).slice(0, 4).map((h) => ({ where: h.target, cmd: jobLabel(h.name || h.tool), why: h.reason as string }));
+  return (
+    <div className="v2-why pb-glass pb-rise" style={{ animationDelay: ".3s" }}>
+      <span className="label-caps">Why each job went where</span>
+      {rows.length === 0 ? (
+        <span className="v2-empty">{b.loaded ? "The reason for each job shows here once it has run." : "–"}</span>
+      ) : (
+        rows.map((r, i) => (
+          <div key={i} className="row">
+            <span className={r.where === "pc" ? "where-pill pc" : "where-pill mac"}>{r.where === "pc" ? "PC" : "Mac"}</span>
+            <span className="cmd ell" title={r.cmd}>{r.cmd}</span>
+            <span className="reason ell" title={r.why}>{r.why}</span>
+          </div>
+        ))
+      )}
+    </div>
+  );
+}
+
+function MacNotes() {
+  const b = useBridge();
   const [macVersion, setMacVersion] = useState("");
   useEffect(() => {
     api.appInfo().then((i) => setMacVersion(i.version)).catch(() => {});
   }, []);
-  const [msg, setMsg] = useState("");
-  if (!s) return <Checking text="Checking your PC…" />;
-  const refused = s.error_kind === "unauthorized";
-  const color = s.reachable ? "green" : s.paired && !refused ? "yellow" : "red";
-  const label = s.reachable
-    ? `${s.pc_hostname || "PC"} is ready`
-    : refused
-      ? "The PC didn't accept this Mac's pairing key. Go to Settings → Run setup again to pair."
-      : s.paired
-        ? "PC is asleep or offline. It will be woken for the next job."
-        : "Not connected to a PC yet";
-  const beam: Beam = s.reachable ? (s.redirect_enabled ? "live" : "paused") : s.paired && !refused ? "idle" : "off";
-  const beamLabel = { live: "Tailscale private", paused: "Paused", idle: "Sleeping", off: refused ? "Pairing refused" : "Not connected" }[beam];
+  const sync = b.raw?.sync as any[] | undefined;
+  const syncing = sync?.some((f) => f.percent != null && f.need_files > 0);
   return (
-    <div className="grid">
-      <BridgeHero
-        left={{ kicker: "MAC · THE BRAIN", name: "This Mac" }}
-        right={{ kicker: "WINDOWS PC · THE MUSCLE", name: s.pc_hostname || (s.paired ? "Your PC" : "No PC paired") }}
-        beam={beam}
-        beamLabel={beamLabel}
-      >
-        <p className="status-line"><Dot color={color} /> {label}</p>
-        <div className="row">
-          {!s.reachable && s.paired && !refused && (
-            <button className="btn small" onClick={() => api.wakePc().then(setMsg).catch((e) => setMsg(errText(e)))}>
-              <Icon name="power" size={13} /> Wake PC
-            </button>
-          )}
-          <Toggle checked={s.redirect_enabled} onChange={(v) => api.setRedirect(v)} label="Send heavy jobs to the PC" />
-        </div>
-        {msg && <p className="muted small span-all">{msg}</p>}
-      </BridgeHero>
-      {s.reachable && s.pc?.version && s.pc.version !== macVersion && macVersion && (
-        <div className="span-all"><VersionNote pcVersion={s.pc?.version} macVersion={macVersion} /></div>
-      )}
+    <>
+      {b.reachable && b.pcVersion && macVersion && b.pcVersion !== macVersion && <VersionNote pcVersion={b.pcVersion} macVersion={macVersion} />}
       <WhatsNewCard />
       <OpenSessionsCard />
-      <Card title="Memory: Mac vs PC" kicker="RAM" icon="memory">
-        <MemoryCompare mac={s.mac_memory} pc={s.pc?.memory} pressure={s.mac_memory?.pressure} />
-      </Card>
-      <GpuCard gpu={s.gpu} />
-      <SyncCard sync={s.sync} />
-      <RunningCard pc={s.pc} />
-    </div>
+      {syncing && <SyncCard sync={sync} />}
+    </>
   );
 }
 
-function WinStatus() {
-  const { data: s } = usePoll("win-status", () => api.winStatus(), 5000, (d) => d.agent_running && d.tailscale?.running);
-  if (!s) return <Checking text="Checking this PC…" />;
-  const ok = s.agent_running && s.tailscale?.running;
-  const beam: Beam = ok ? "live" : s.agent_running ? "idle" : "off";
+export function Status() {
+  const b = useBridge();
   return (
-    <div className="grid">
-      <BridgeHero
-        left={{ kicker: "CONNECTED MAC", name: "Your Mac" }}
-        right={{ kicker: "THIS PC · THE MUSCLE", name: s.tailscale?.self_name || "This PC" }}
-        beam={beam}
-        beamLabel={ok ? "Tailscale private" : s.agent_running ? "Tailscale off" : "Helper stopped"}
-      >
-        <p className="status-line"><Dot color={ok ? "green" : s.agent_running ? "yellow" : "red"} /> {ok ? "Ready for jobs from your Mac" : s.agent_running ? "Tailscale is off, so your Mac can't reach this PC" : "PC Bridge helper isn't running"}</p>
-        <p className="muted small break" style={{ margin: 0 }}><Icon name="folder" size={13} /> Files: {s.root}</p>
-      </BridgeHero>
-      <Card title="Memory" kicker="RAM" icon="memory">
-        <MemoryCompare mac={s.status?.peer_memory} pc={s.status?.memory} />
-        {!s.status?.peer_memory && <p className="muted small">Your Mac's free memory appears here once your Mac has connected. Jobs it sends here use this PC's memory.</p>}
-      </Card>
-      <GpuCard gpu={s.gpu} />
-      <RunningCard pc={s.status} />
-    </div>
+    <>
+      {b.platform !== "windows" && <MacNotes />}
+      <DeviceLink />
+      <Gauges b={b} />
+      <WhyPanel b={b} />
+    </>
   );
-}
-
-export function Status({ platform }: { platform: Platform }) {
-  return platform === "windows" ? <WinStatus /> : <MacStatus />;
 }
