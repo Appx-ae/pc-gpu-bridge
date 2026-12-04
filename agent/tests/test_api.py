@@ -365,3 +365,22 @@ def test_status_answers_at_once_while_program_checks_are_slow(env, monkeypatch):
         for _ in range(3):
             assert c.get("/status").json()["ok"]
         assert _time.monotonic() - start < 1.0
+
+
+def test_status_answers_at_once_while_ollama_and_comfy_are_slow_to_answer(env, monkeypatch):
+    """On Windows a refused local connection can take seconds; /status must not wait for it."""
+    import time as _time
+
+    from pcbridge_agent import app as app_mod
+
+    def slow_quick_json(url):
+        _time.sleep(3)
+        raise OSError("connection refused")
+
+    monkeypatch.setattr(app_mod, "_quick_json", slow_quick_json)
+    with TestClient(env["app"], headers=env["client"].headers) as c:
+        start = _time.monotonic()
+        for _ in range(3):
+            body = c.get("/status").json()
+            assert body["ok"] and body["warm"] == []
+        assert _time.monotonic() - start < 1.5

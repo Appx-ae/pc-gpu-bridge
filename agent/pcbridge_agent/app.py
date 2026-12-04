@@ -47,6 +47,7 @@ TORCH_CHECK_S = 60.0  # how long /status reuses its "is PyTorch installed?" answ
 # cache folder) can take many seconds while a big job keeps the PC busy, and the apps would then
 # take the slow answer for "the helper isn't running" and show red.
 SLOW_STATUS_S = 30.0
+WARM_S = 10.0  # how often /status re-asks Ollama and ComfyUI what is loaded
 COMFY_URL = "http://127.0.0.1:8188"
 COMFY_POLL_S = 1.0
 COMFY_STOP_WAIT_S = 30.0  # after a timeout or cancel, how long to wait for ComfyUI to let go of the GPU
@@ -403,12 +404,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             out.append({"kind": "docker", "label": f"Docker · {slow['docker']} running"})
         return out
 
+    # Asking Ollama and ComfyUI can take seconds when they aren't running (Windows waits on a
+    # refused local connection), so /status answers with the last result and refreshes it in the
+    # background, at most every WARM_S seconds.
+    warm: dict[str, Any] = {"at": -math.inf, "list": [], "task": None}
+
+    async def refresh_warm() -> None:
+        try:
+            warm["list"] = await asyncio.to_thread(warm_now)
+        except Exception as exc:  # noqa: BLE001 - keep the last answer; try again next time
+            log.warning("warm check failed: %s", exc)
+        warm["at"] = time.monotonic()
+
+    def warm_status() -> list[dict]:
+        busy = warm["task"] and not warm["task"].done()
+        if not busy and time.monotonic() - warm["at"] > WARM_S:
+            warm["task"] = asyncio.create_task(refresh_warm())
+        return warm["list"]
+
     @app.get("/status", dependencies=[Depends(auth)])
     async def status():
         running = [queue.jobs[j].summary() for j in queue.running if j in queue.jobs]
         mem = await asyncio.to_thread(memory_info)
         cache_bytes, tools = await slow_status()
-        warm_list = await asyncio.to_thread(warm_now)
+        warm_list = warm_status()
         return {
             "ok": True,
             "hostname": socket.gethostname(),
