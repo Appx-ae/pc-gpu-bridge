@@ -205,6 +205,7 @@ timeline
   v0.1.9 : New look for both apps : Much lighter file copy (Syncthing) : Steadier PC status
   v0.1.10 : Free for personal use (new license) : Every release stamped and provable : About card
   v0.1.11 : New v2 design : Live activity and menu bar panel : Why each job went where
+  v0.1.12 : Faster PC status on Windows
   v0.2 : Background jobs : Live progress and log viewer : Better estimates : Learned RAM/VRAM : Signed and notarised builds
   v0.3 : Several PCs / GPUs : Linux PC agent : Wake via Tailscale relay when away from home
 ```

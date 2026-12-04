@@ -4,6 +4,11 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.1.12] — 2026-12-04
+
+### Fixed
+- **The PC's status was slow on Windows (new in 0.1.11).** To show what is loaded on the PC, the helper asked Ollama and ComfyUI on every status check. When one of them wasn't running, Windows took seconds to say so, so the status took about 6 seconds and the Mac app could briefly show the PC as not answering. The helper now checks them in the background every 10 seconds and answers at once.
+
 ## [0.1.11] — 2026-12-04
 
 ### Added
@@ -166,7 +171,8 @@ First public release.
 - The Tailscale check on the Mac reported "not connected" when the app was opened from Finder. The Tailscale CLI needs `TAILSCALE_BE_CLI=1` when there's no terminal.
 - Mac paths are now always built with `/`, including in the Windows build of the shared core.
 
-[Unreleased]: https://github.com/walidriachy/pc-gpu-bridge/compare/v0.1.11...HEAD
+[Unreleased]: https://github.com/walidriachy/pc-gpu-bridge/compare/v0.1.12...HEAD
+[0.1.12]: https://github.com/walidriachy/pc-gpu-bridge/compare/v0.1.11...v0.1.12
 [0.1.11]: https://github.com/walidriachy/pc-gpu-bridge/compare/v0.1.10...v0.1.11
 [0.1.10]: https://github.com/walidriachy/pc-gpu-bridge/compare/v0.1.9...v0.1.10
 [0.1.9]: https://github.com/walidriachy/pc-gpu-bridge/compare/v0.1.8...v0.1.9
