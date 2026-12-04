@@ -297,6 +297,8 @@ def test_comfy_cancelled_while_waiting_never_reaches_comfyui(env):
             await until(lambda: q.running)
             comfy_task = asyncio.create_task(c.post("/comfy/generate", json=workflow()))
             await until(lambda: q.waiting)
+            # Let the wait show on the clock: Windows' clock only ticks about every 15 ms.
+            await asyncio.sleep(0.05)
             assert (await c.post(f"/jobs/{comfy_job(env).id}/cancel")).status_code == 200
             comfy_r = await comfy_task
             render_id = next(iter(q.running))

@@ -1,92 +1,14 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (c) 2026 walidriachy
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { usePoll } from "../lib/poll";
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { useLayoutEffect, useRef, useState } from "react";
 import { api, errText } from "../lib/api";
-import { gb } from "../lib/format";
 import { jobLabel } from "../lib/format";
 import { useBridge, type Bridge } from "../lib/bridge";
-import { Card, Icon, Pill, Track } from "../components/ui";
+import { OpenNotices } from "../components/notices";
 import { Bar, num } from "../components/v2";
 
 export function Checking({ text }: { text: string }) {
   return <p className="muted checking"><span className="spinner" /> {text}</p>;
-}
-
-function SyncCard({ sync }: { sync: any[] | undefined }) {
-  if (!sync || sync.length === 0) return null;
-  return (
-    <Card title="Folder copy to the PC" kicker="SYNC" icon="folder">
-      {sync.map((f) =>
-        f.percent == null ? (
-          <p key={f.name} className="muted">{f.name}: not running right now (it restarts within a minute).</p>
-        ) : f.need_files === 0 ? (
-          <div key={f.name} className="sync-row membar-head">
-            <strong className="one-line" title={f.name}>{f.name}</strong>
-            <Pill tone="teal" icon="check">Synced</Pill>
-          </div>
-        ) : (
-          <div key={f.name} className="sync-row">
-            <div className="membar-head">
-              <strong className="one-line" title={f.name}>{f.name}</strong>
-              <span className="num">{Math.floor(f.percent)}%</span>
-            </div>
-            <Track value={f.percent / 100} tone="teal" />
-            <p className="muted small">
-              {f.need_files.toLocaleString()} files ({gb(f.need_bytes)}) still to copy. Jobs send the files they need
-              themselves, so they don't have to wait for this.
-            </p>
-          </div>
-        ),
-      )}
-    </Card>
-  );
-}
-
-function WhatsNewCard() {
-  const [n, setN] = useState<Awaited<ReturnType<typeof api.whatsNew>>>(null);
-  useEffect(() => {
-    api.whatsNew().then(setN).catch(() => setN(null));
-  }, []);
-  if (!n) return null;
-  const close = () => api.dismissWhatsNew().finally(() => setN(null));
-  return (
-    <Card title={`Updated to ${n.version}`} kicker="WHAT'S NEW" icon="spark" className="callout-card" actions={<button className="btn small ghost" onClick={close}>Got it</button>}>
-      <p>
-        PC Bridge updated itself{n.previous ? ` from ${n.previous}` : ""}.{" "}
-        {n.refreshed.length > 0 ? `Claude's setup was refreshed too (${n.refreshed.join(", ")}).` : ""}
-      </p>
-      <p><button className="btn small" onClick={() => openUrl(n.notes_url)}><Icon name="open" size={13} /> See what's new</button></p>
-    </Card>
-  );
-}
-
-function OpenSessionsCard() {
-  const { data: s } = usePoll("stale-sessions", () => api.staleClaudeSessions(), 30000);
-  if (!s || (s.code === 0 && !s.desktop)) return null;
-  const parts = [
-    s.code > 0 ? `${s.code} Claude Code session${s.code === 1 ? " was" : "s were"}` : "",
-    s.desktop ? `Claude Desktop was` : "",
-  ].filter(Boolean);
-  return (
-    <Card title="Start a new Claude session" kicker="ACTION NEEDED" icon="alert" className="callout-card amber">
-      <p>
-        {parts.join(" and ")} already open before PC Bridge's Claude setup changed. They keep the old setup and
-        won't see PC Bridge's newest tools until you start a new session{s.desktop ? " (Claude Desktop: quit it and open it again)" : ""}.
-      </p>
-    </Card>
-  );
-}
-
-function VersionNote({ pcVersion, macVersion }: { pcVersion?: string; macVersion: string }) {
-  if (!pcVersion || !macVersion || pcVersion === macVersion) return null;
-  return (
-    <p className="callout small">
-      The PC has PC Bridge {pcVersion}, this Mac {macVersion}. Each one updates itself: it checks every hour and waits
-      until no job is running. To update the PC now, open PC Bridge there → Settings → Check for updates now.
-    </p>
-  );
 }
 
 /** The curve between the two cards: from the Mac card's right edge to the PC card's left edge. */
@@ -216,29 +138,11 @@ function WhyPanel({ b }: { b: Bridge }) {
   );
 }
 
-function MacNotes() {
-  const b = useBridge();
-  const [macVersion, setMacVersion] = useState("");
-  useEffect(() => {
-    api.appInfo().then((i) => setMacVersion(i.version)).catch(() => {});
-  }, []);
-  const sync = b.raw?.sync as any[] | undefined;
-  const syncing = sync?.some((f) => f.percent != null && f.need_files > 0);
-  return (
-    <>
-      {b.reachable && b.pcVersion && macVersion && b.pcVersion !== macVersion && <VersionNote pcVersion={b.pcVersion} macVersion={macVersion} />}
-      <WhatsNewCard />
-      <OpenSessionsCard />
-      {syncing && <SyncCard sync={sync} />}
-    </>
-  );
-}
-
 export function Status() {
   const b = useBridge();
   return (
     <>
-      {b.platform !== "windows" && <MacNotes />}
+      <OpenNotices />
       <DeviceLink />
       <Gauges b={b} />
       <WhyPanel b={b} />

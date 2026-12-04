@@ -14,6 +14,8 @@ import { Help } from "./pages/Help";
 import { Switch } from "./components/v2";
 import { BridgeProvider, useBridge, useBridgeSource } from "./lib/bridge";
 import { COLORS, lanes } from "./lib/live";
+import { NoticesProvider } from "./lib/notices";
+import { NoticeBell } from "./components/notices";
 
 type Tab = "status" | "live" | "jobs" | "settings" | "help";
 const TABS: [Tab, string][] = [
@@ -37,8 +39,11 @@ function Sidebar({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
   ];
   return (
     <aside className="v2-side" aria-label="PC Bridge">
-      <div className="lights-gap" />
-      <span className="brand">PC Bridge</span>
+      <div className="lights-gap" data-tauri-drag-region />
+      <div className="brand-row">
+        <span className="brand" data-tauri-drag-region>PC Bridge</span>
+        {b.platform !== "windows" && <NoticeBell />}
+      </div>
       <nav aria-label="Sections" style={{ display: "contents" }}>
         {TABS.map(([id, label]) => (
           <div key={id} style={{ display: "contents" }}>
@@ -96,8 +101,10 @@ function Shell({ platform, onRerunSetup }: { platform: Platform; onRerunSetup: (
   const classic = tab === "settings" || tab === "help";
   return (
     <BridgeProvider value={bridge}>
+      <NoticesProvider>
       <div className="v2-shell">
         <Sidebar tab={tab} setTab={setTab} />
+        <div className="v2-drag" data-tauri-drag-region />
         <main className={tab === "live" ? "v2-main live" : "v2-main"}>
           {tab === "status" && <Status />}
           {tab === "live" && <Live />}
@@ -110,6 +117,7 @@ function Shell({ platform, onRerunSetup }: { platform: Platform; onRerunSetup: (
           )}
         </main>
       </div>
+      </NoticesProvider>
     </BridgeProvider>
   );
 }

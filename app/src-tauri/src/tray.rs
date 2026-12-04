@@ -291,7 +291,10 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
 
 /// Width of the glass panel in points, plus room around it for its shadow.
 const PANEL_W: f64 = 384.0;
-const PANEL_MARGIN: f64 = 24.0;
+/// No transparent margin: the window is exactly the card, so the Mac's own blur and shadow fit it.
+const PANEL_MARGIN: f64 = 0.0;
+/// Corner radius of the panel card (--pb-r-popover), used for the native blur too.
+const PANEL_RADIUS: f64 = 26.0;
 
 /// Open the panel under the menu bar icon, or close it when it is already open.
 pub fn toggle_panel(app: &AppHandle, icon: tauri::Rect) {
@@ -311,7 +314,15 @@ pub fn toggle_panel(app: &AppHandle, icon: tauri::Rect) {
         .inner_size(PANEL_W + PANEL_MARGIN * 2.0, 640.0)
         .decorations(false)
         .transparent(true)
-        .shadow(false)
+        // The Mac's own frosted blur behind the card, rounded like it (the main window has the same).
+        .effects(
+            tauri::window::EffectsBuilder::new()
+                .effect(tauri::window::Effect::HudWindow)
+                .state(tauri::window::EffectState::Active)
+                .radius(PANEL_RADIUS)
+                .build(),
+        )
+        .shadow(true)
         .resizable(false)
         .always_on_top(true)
         .skip_taskbar(true)

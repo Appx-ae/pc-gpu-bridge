@@ -6,6 +6,9 @@ import { Panel } from "./Panel";
 import "./styles.css";
 import "./tokens.css";
 import "./v2.css";
+import { followLook } from "./lib/look";
+
+followLook();
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>

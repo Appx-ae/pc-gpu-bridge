@@ -6,6 +6,7 @@ import { api, errText, type BridgeConfig, type Platform, type WinState } from ".
 import { Card, CopyBox, Icon, Pill, Toggle } from "../components/ui";
 import { ProgramsCard } from "../components/Programs";
 import { BUILD } from "../build";
+import { LOOKS, currentLook, setLook } from "../lib/look";
 
 function UpdatesCard() {
   const [msg, setMsg] = useState("");
@@ -53,6 +54,38 @@ function AboutCard() {
   );
 }
 
+/** Colour style: the glows behind the glass, in this window and the menu bar panel. */
+function LookCard() {
+  const [look, setCur] = useState(() => currentLook().id);
+  return (
+    <Card title="Colour style" kicker="LOOK" icon="spark">
+      <div className="look-picker" role="radiogroup" aria-label="Colour style">
+        {LOOKS.map((l) => (
+          <button
+            key={l.id}
+            role="radio"
+            aria-checked={look === l.id}
+            className="look-opt pb-press"
+            onClick={() => {
+              setLook(l.id);
+              setCur(l.id);
+            }}
+          >
+            <span
+              className="sw"
+              aria-hidden
+              style={{
+                backgroundImage: `radial-gradient(circle at 15% 10%, rgb(${l.glows[0]} / .85), transparent 60%), radial-gradient(circle at 90% 15%, rgb(${l.glows[1]} / .7), transparent 60%), radial-gradient(circle at 55% 110%, rgb(${l.glows[2]} / .65), transparent 60%)`,
+              }}
+            />
+            {l.label}
+          </button>
+        ))}
+      </div>
+    </Card>
+  );
+}
+
 function MacSettings({ onRerunSetup }: { onRerunSetup: () => void }) {
   const [cfg, setCfg] = useState<BridgeConfig | null>(null);
   const [msg, setMsg] = useState("");
@@ -68,6 +101,7 @@ function MacSettings({ onRerunSetup }: { onRerunSetup: () => void }) {
   };
   return (
     <div className="stack">
+      <LookCard />
       <Card title="Redirecting" kicker="ROUTING" icon="link" primary>
         <div className="stack-switches">
           <Toggle checked={cfg.redirect_enabled} onChange={(v) => { api.setRedirect(v); setCfg({ ...cfg, redirect_enabled: v }); }} label="Send heavy jobs to the PC" />
@@ -130,6 +164,7 @@ function WinSettings({ onRerunSetup }: { onRerunSetup: () => void }) {
   if (!ws) return null;
   return (
     <div className="stack">
+      <LookCard />
       <Card title="Startup" kicker="WINDOWS" icon="power" primary>
         <Toggle checked={auto} onChange={(v) => { setAuto(v); api.winSetAutostart(v); }} label="Start PC Bridge with Windows" />
       </Card>

@@ -5,8 +5,20 @@
    With native blur (the Mac window's vibrancy) the page is see-through and the glass fill sits on
    top of the blurred desktop. Without it, the solid --pb-bg stands in. */
 html[data-blur="native"], html[data-blur="native"] body { background: transparent; }
-html[data-blur="native"] .v2-shell { background: var(--pb-window); }
-.v2-shell { background: var(--pb-bg); }
+/* Over the real desktop the design's 45% fill reads grey on a light wallpaper, so the glass gets a
+   deeper navy tint, with the mocks' soft violet, cyan and green glows behind the frosted cards. */
+/* Glow colours: Aurora by default; Settings → Colour style changes them (lib/look.ts). */
+:root { --glow-a: 124, 58, 237; --glow-b: 14, 165, 233; --glow-c: 16, 185, 129; --glow-strength: 1; }
+html[data-blur="native"] {
+  --pb-window: rgba(10, 12, 24, 0.74);
+  --pb-popover: rgba(14, 16, 30, 0.72);
+  --pb-glows:
+    radial-gradient(520px circle at 8% 0%, rgba(var(--glow-a), calc(0.42 * var(--glow-strength))), transparent 62%),
+    radial-gradient(460px circle at 96% 6%, rgba(var(--glow-b), calc(0.3 * var(--glow-strength))), transparent 62%),
+    radial-gradient(520px circle at 62% 108%, rgba(var(--glow-c), calc(0.24 * var(--glow-strength))), transparent 62%);
+}
+html[data-blur="native"] .v2-shell { background: var(--pb-glows), var(--pb-window); }
+.v2-shell { background: var(--pb-glows), var(--pb-bg); }
 
 body { font-family: var(--pb-font); color: var(--pb-text); }
 .mono { font-family: var(--pb-mono); }
@@ -16,7 +28,9 @@ body { font-family: var(--pb-font); color: var(--pb-text); }
 .label-caps { font-size: 11px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; opacity: 0.7; }
 
 /* ---------- Shell: sidebar + content ---------- */
-.v2-shell { height: 100%; display: flex; color: var(--pb-text); }
+.v2-shell { height: 100%; display: flex; color: var(--pb-text); position: relative; }
+/* Grab strip along the top of the window, so it can be moved from anywhere up there. */
+.v2-drag { position: absolute; top: 0; left: 0; right: 0; height: 22px; z-index: 5; }
 .v2-side {
   width: 210px; flex-shrink: 0; box-sizing: border-box; padding: 18px 12px;
   display: flex; flex-direction: column; gap: 4px;
@@ -152,7 +166,7 @@ html:not([data-platform="macos"]) .v2-side .lights-gap { height: 4px; }
 
 /* ---------- Menu bar panel ---------- */
 html.panel, html.panel body, html.panel #root { background: transparent; height: auto; overflow: hidden; }
-.mbp-wrap { padding: 24px; }
+.mbp-wrap { padding: 0; }
 .mbp {
   width: 384px; box-sizing: border-box; border-radius: var(--pb-r-popover); background: var(--pb-popover);
   padding: 16px; display: flex; flex-direction: column; gap: 12px; color: var(--pb-text);
@@ -191,8 +205,8 @@ html.panel:not([data-blur="native"]) .mbp { background: rgba(28, 30, 46, 0.96); 
 
 /* ---------- Setup wizard ---------- */
 .v2-wiz-screen { height: 100%; display: flex; align-items: center; justify-content: center; padding: 20px; box-sizing: border-box; }
-html[data-blur="native"] .v2-wiz-screen { background: var(--pb-window); }
-html:not([data-blur="native"]) .v2-wiz-screen { background: var(--pb-bg); }
+html[data-blur="native"] .v2-wiz-screen { background: var(--pb-glows), var(--pb-window); }
+html:not([data-blur="native"]) .v2-wiz-screen { background: var(--pb-glows), var(--pb-bg); }
 .v2-wiz-drag { position: fixed; top: 0; left: 0; right: 0; height: 28px; -webkit-app-region: drag; }
 .v2-wiz {
   width: 840px; height: 560px; max-height: calc(100vh - 40px); border-radius: var(--pb-r-wizard);
@@ -257,3 +271,54 @@ html:not([data-blur="native"]) .v2-wiz-screen { background: var(--pb-bg); }
 .v2-feed::-webkit-scrollbar, .v2-jobs::-webkit-scrollbar, .v2-main::-webkit-scrollbar, .mbp::-webkit-scrollbar {
   display: none;
 }
+
+/* Panel: the window is the card; the Mac draws its blur, rounded corners and shadow. */
+html.panel[data-blur="native"] .mbp {
+  background:
+    radial-gradient(260px circle at 0% 0%, rgba(var(--glow-a), calc(0.38 * var(--glow-strength))), transparent 65%),
+    radial-gradient(240px circle at 100% 30%, rgba(var(--glow-b), calc(0.26 * var(--glow-strength))), transparent 65%),
+    radial-gradient(260px circle at 40% 110%, rgba(var(--glow-c), calc(0.2 * var(--glow-strength))), transparent 65%),
+    var(--pb-popover);
+}
+html.panel .mbp.pb-glass { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), inset 0 0 30px rgba(255, 255, 255, 0.04); }
+html.panel .mbp.pb-drop { animation: none; }
+
+/* ---------- Notices (closable) and the bell ---------- */
+.v2-side .brand-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 4px 16px 10px; position: relative; }
+.v2-side .brand-row .brand { padding: 0; }
+.v2-bell { position: relative; }
+.bell-btn { position: relative; width: 32px; height: 32px; border-radius: 10px; border: 0; background: transparent; color: var(--pb-text); display: flex; align-items: center; justify-content: center; cursor: pointer; opacity: 0.85; }
+.bell-btn:hover, .bell-btn[aria-expanded="true"] { background: rgba(255, 255, 255, 0.1); opacity: 1; }
+.bell-btn .badge { position: absolute; top: 2px; right: 1px; min-width: 16px; height: 16px; padding: 0 4px; box-sizing: border-box; border-radius: 999px; background: var(--pb-violet, #a78bfa); color: #fff; font-size: 10px; font-weight: 800; line-height: 16px; text-align: center; }
+.bell-pop {
+  position: absolute; top: 38px; left: -150px; z-index: 50; width: 360px; max-height: 70vh; overflow: auto; scrollbar-width: none;
+  box-sizing: border-box; padding: 14px; border-radius: 20px; background: rgba(18, 20, 34, 0.94); display: flex; flex-direction: column; gap: 10px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+}
+.bell-pop::-webkit-scrollbar { display: none; }
+.bell-pop .head { display: flex; justify-content: space-between; align-items: baseline; padding: 0 2px; }
+.bell-pop .head b { font-size: 14px; }
+.bell-pop .head .sub { font-size: 12px; opacity: 0.7; }
+.bell-pop .item { padding: 12px; border-radius: 14px; background: var(--pb-card); display: flex; flex-direction: column; gap: 5px; border: 1px solid rgba(167, 139, 250, 0.22); }
+.bell-pop .item.amber { border-color: rgba(251, 191, 36, 0.3); }
+.bell-pop .item b { font-size: 13px; }
+.bell-pop .item p { margin: 0; font-size: 12px; line-height: 1.5; opacity: 0.85; }
+.bell-pop .item .row { display: flex; gap: 6px; margin-top: 4px; flex-wrap: wrap; }
+.v2-notices { display: flex; flex-direction: column; gap: 10px; flex-shrink: 0; }
+.v2-notice { padding: 14px 16px; border-radius: 18px; background: rgba(167, 139, 250, 0.1); display: flex; flex-direction: column; gap: 6px; }
+.v2-notice.amber { background: rgba(251, 191, 36, 0.09); }
+.v2-notice .top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.v2-notice.amber .label-caps { color: var(--pb-amber-text); opacity: 1; }
+.v2-notice .title { font-size: 15px; }
+.v2-notice .body { margin: 0; font-size: 13px; line-height: 1.55; opacity: 0.85; }
+.v2-notice .x { width: 28px; height: 28px; flex-shrink: 0; border-radius: 999px; border: 0; background: rgba(255, 255, 255, 0.08); color: var(--pb-text); display: flex; align-items: center; justify-content: center; cursor: pointer; }
+.v2-notice .x:hover { background: rgba(255, 255, 255, 0.18); }
+.bell-pop .clear-all { border: 0; background: none; color: var(--pb-violet-text); font-family: inherit; font-size: 12px; font-weight: 600; cursor: pointer; padding: 4px 6px; border-radius: 8px; }
+.bell-pop .clear-all:hover { background: rgba(255, 255, 255, 0.08); }
+
+/* Colour style picker (Settings) */
+.look-picker { display: flex; flex-wrap: wrap; gap: 10px; }
+.look-opt { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 8px; border-radius: 14px; border: 1px solid rgba(255, 255, 255, 0.1); background: rgba(255, 255, 255, 0.04); color: var(--pb-text); font-family: inherit; font-size: 12px; cursor: pointer; width: 92px; }
+.look-opt:hover { background: rgba(255, 255, 255, 0.08); }
+.look-opt[aria-checked="true"] { border-color: var(--pb-violet-text); box-shadow: 0 0 0 1px var(--pb-violet-text); font-weight: 700; }
+.look-opt .sw { width: 74px; height: 46px; border-radius: 10px; background-color: #0c0e1a; }
