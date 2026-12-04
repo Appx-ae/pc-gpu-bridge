@@ -207,6 +207,7 @@ timeline
   v0.1.11 : New v2 design : Live activity and menu bar panel : Why each job went where
   v0.1.12 : Faster PC status on Windows
   v0.1.13 : Colour styles, closable notices, movable window
+  v0.1.14 : 120 Hz motion : Finder actions : Previews : Run later : PC storage and models : GPU warnings : Several PCs
   v0.2 : Background jobs : Live progress and log viewer : Better estimates : Learned RAM/VRAM : Signed and notarised builds
   v0.3 : Several PCs / GPUs : Linux PC agent : Wake via Tailscale relay when away from home
 ```
