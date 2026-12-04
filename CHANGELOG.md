@@ -4,6 +4,19 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.1.11] — 2026-12-04
+
+### Added
+- **A new design (v2) for the Mac app.** A see-through window with the Mac's own blur. Status shows your Mac and PC with the link between them, four gauges (GPU load, video memory, GPU temperature, PC memory) and why each job went where.
+- **Live activity.** A new page with the PC's queue in three lanes (Queued, Running, Done today), Cancel on waiting and running jobs, and a feed of what just happened. The PC runs one job at a time, and the page says so.
+- **Menu bar panel.** Click the menu bar icon for a small panel: Auto / PC / Mac, the GPU over the last minute, both computers' memory, what is already loaded on the PC (Ollama models, ComfyUI, Docker) and Wake, Jobs, Pause and Settings buttons. The menu bar icon now shows a small GPU graph and the GPU's use.
+- **"PC" route.** Besides Auto and Mac, you can now send every heavy job to the PC.
+- **Each job remembers why it went to the PC or stayed on the Mac**, and the Jobs page shows it.
+
+### Changed
+- **Setup has a new look** on both computers: your two computers and the link between them on the left with the steps as a checklist, and a "Why" box on each step. On the PC, the pairing code shows as large digits with a countdown to when it runs out, and a new code appears by itself when it does.
+- **The Jobs page** shows every job on one line with "Open output", the folder and Cancel.
+
 ## [0.1.10] — 2026-11-29
 
 ### Changed
@@ -153,7 +166,8 @@ First public release.
 - The Tailscale check on the Mac reported "not connected" when the app was opened from Finder. The Tailscale CLI needs `TAILSCALE_BE_CLI=1` when there's no terminal.
 - Mac paths are now always built with `/`, including in the Windows build of the shared core.
 
-[Unreleased]: https://github.com/walidriachy/pc-gpu-bridge/compare/v0.1.10...HEAD
+[Unreleased]: https://github.com/walidriachy/pc-gpu-bridge/compare/v0.1.11...HEAD
+[0.1.11]: https://github.com/walidriachy/pc-gpu-bridge/compare/v0.1.10...v0.1.11
 [0.1.10]: https://github.com/walidriachy/pc-gpu-bridge/compare/v0.1.9...v0.1.10
 [0.1.9]: https://github.com/walidriachy/pc-gpu-bridge/compare/v0.1.8...v0.1.9
 [0.1.8]: https://github.com/walidriachy/pc-gpu-bridge/compare/v0.1.7...v0.1.8
