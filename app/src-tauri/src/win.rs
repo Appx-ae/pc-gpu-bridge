@@ -434,21 +434,45 @@ pub fn ensure_agent_current(app: &tauri::AppHandle, state: &AppState) -> Result<
     Ok(true)
 }
 
+fn restart_helper(state: &AppState) -> Result<Value, String> {
+    stop_agent(state);
+    refresh_path();
+    start_services(state)?;
+    for _ in 0..30 {
+        if let Some(v) = running_agent_version() {
+            return Ok(json!({"ok": true, "version": v}));
+        }
+        std::thread::sleep(Duration::from_millis(700));
+    }
+    Err("The helper didn't start again. Check PCBridge\\logs\\agent.log".into())
+}
+
 /// Settings → "Restart the helper": stop it and start it again (also picks up new programs).
 #[tauri::command]
 pub async fn win_restart_helper(state: State<'_, AppState>) -> Result<Value, String> {
     let state = state.inner().clone();
+    blocking(move || restart_helper(&state)).await
+}
+
+/// Settings → "Run quick checks beside GPU jobs": the helper reads it when it starts, so it restarts.
+#[tauri::command]
+pub async fn win_set_light_lane(state: State<'_, AppState>, enabled: bool) -> Result<Value, String> {
+    let state = state.inner().clone();
     blocking(move || {
-        stop_agent(&state);
-        refresh_path();
-        start_services(&state)?;
-        for _ in 0..30 {
-            if let Some(v) = running_agent_version() {
-                return Ok(json!({"ok": true, "version": v}));
-            }
-            std::thread::sleep(Duration::from_millis(700));
-        }
-        Err("The helper didn't start again. Check PCBridge\\logs\\agent.log".into())
+        update_agent_settings(json!({ "light_lane": enabled }))?;
+        restart_helper(&state)
+    })
+    .await
+}
+
+/// Settings → "Put the PC to sleep when PC Bridge is idle": the helper reads it when it starts, so
+/// it restarts (like the quick-checks switch).
+#[tauri::command]
+pub async fn win_set_idle_sleep(state: State<'_, AppState>, enabled: bool, minutes: u32) -> Result<Value, String> {
+    let state = state.inner().clone();
+    blocking(move || {
+        update_agent_settings(json!({ "sleep_when_idle": enabled, "sleep_idle_mins": minutes.clamp(5, 24 * 60) }))?;
+        restart_helper(&state)
     })
     .await
 }

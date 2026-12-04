@@ -4,6 +4,12 @@
 
 Program installs have their own lane (one at a time) so a long download, or a Windows "Yes"
 prompt nobody is there to click, never holds up the jobs sent from the Mac, and vice versa.
+With the light lane on, quick read-only checks (see :mod:`lanes`) get one slot of their own too,
+so a status check never waits behind a long GPU job, and a stuck one never blocks the GPU slot.
+
+A job can also be held to run later ("scheduled"): at a time, or once nobody has used the PC's
+keyboard or mouse for a while. A held job isn't in any lane, so it blocks nothing and holds no
+slot; when its time comes it joins the back of its lane like a new job.
 
 Each job gets its own folder: ``jobs/YYYY-MM-DD/<id>_<short-name>/{input,output,job.json,log.txt}``.
 Events are kept in memory so several clients can follow (or re-attach to) the same job.
@@ -28,7 +34,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
-from . import programs
+from . import lanes, programs
 from .config import looks_absolute, system_path
 
 TERMINAL = {"done", "failed", "cancelled", "interrupted"}  # interrupted: the agent restarted mid-job
@@ -44,6 +50,50 @@ WATCH_INTERVAL_S = 5.0
 AFTER_JOB_AWAKE_S = 10 * 60.0
 MAX_LEASE_S = 2 * 3600.0
 DEFAULT_JOB_SECS = 60.0  # queue estimate for a program the PC hasn't run yet
+LIGHT_SLOTS = 1
+SCHEDULE_CHECK_S = 15.0  # how often a held job looks at the clock and the PC's idle time
+MAX_IDLE_MINS = 24 * 60
+
+
+def idle_secs() -> float | None:
+    """Seconds since the last keyboard or mouse input on the PC (None when it can't be told).
+
+    Windows only (GetLastInputInfo), and only for the signed-in user's session, which is where the
+    helper runs. The tick counts are 32-bit milliseconds that wrap every 49.7 days, hence the mask.
+    """
+    if sys.platform != "win32":
+        return None
+    import ctypes
+
+    class LastInputInfo(ctypes.Structure):
+        _fields_ = [("cbSize", ctypes.c_uint), ("dwTime", ctypes.c_uint)]
+
+    info = LastInputInfo()
+    info.cbSize = ctypes.sizeof(info)
+    if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(info)):  # type: ignore[attr-defined]
+        return None
+    tick = ctypes.windll.kernel32.GetTickCount  # type: ignore[attr-defined]
+    tick.restype = ctypes.c_uint
+    return ((tick() - info.dwTime) & 0xFFFFFFFF) / 1000.0
+
+
+def parse_at_local(text: str, now: float | None = None) -> float:
+    """When a job may start, from the PC's own clock: ``"01:00"`` (the next 1 am, today or
+    tomorrow) or an ISO date and time (without an offset it means PC local time). Raises
+    ``ValueError`` for anything else."""
+    text = (text or "").strip()
+    now = time.time() if now is None else now
+    m = re.fullmatch(r"(\d{1,2}):(\d{2})", text)
+    if m:
+        hour, minute = int(m.group(1)), int(m.group(2))
+        if hour > 23 or minute > 59:
+            raise ValueError(f"not a time of day: {text}")
+        base = dt.datetime.fromtimestamp(now)
+        at = base.replace(hour=hour, minute=minute, second=0, microsecond=0)
+        if at.timestamp() <= now:
+            at += dt.timedelta(days=1)
+        return at.timestamp()
+    return dt.datetime.fromisoformat(text).timestamp()  # naive = local time; raises ValueError
 
 
 def keep_awake(on: bool) -> None:
@@ -72,6 +122,7 @@ class Job:
     folder: Path
     gpu: bool = True
     env: dict[str, str] = field(default_factory=dict)
+    light: bool = False  # runs in the light lane, beside the GPU slot
     state: str = "queued"
     exit_code: int | None = None
     created: float = field(default_factory=time.time)
@@ -83,6 +134,8 @@ class Job:
     outputs: list[str] = field(default_factory=list)
     cached: bool = False
     reason: str = ""  # why the Mac sent it to the PC
+    start_after: float | None = None  # held until then (Unix time)
+    idle_mins: float | None = None  # held until the PC has had no keyboard/mouse input this long
     events: list[dict] = field(default_factory=list)
     _changed: asyncio.Event = field(default_factory=asyncio.Event, repr=False)
     _proc: asyncio.subprocess.Process | None = field(default=None, repr=False)
@@ -94,6 +147,7 @@ class Job:
     _program: str = field(default="", repr=False)  # the program actually started
     _restart: bool = field(default=False, repr=False)  # installed; the PC must restart to finish
     _last_progress: float = field(default=0.0, repr=False)  # last output with real text in it
+    _last_output: float = field(default=0.0, repr=False)  # last output of any kind (stdout/stderr)
 
     def emit(self, event: dict) -> None:
         event.setdefault("t", round(time.time(), 3))
@@ -117,6 +171,26 @@ class Job:
         end = self.acquired or self.finished or time.time()
         return round(max(0.0, end - self.queued), 3)
 
+    def waiting_for(self, now: float | None = None) -> str | None:
+        """What a held job is waiting for: ``"time"`` first, then ``"idle"``; None when not held."""
+        if self.state != "scheduled":
+            return None
+        if self.start_after and (time.time() if now is None else now) < self.start_after:
+            return "time"
+        return "idle" if self.idle_mins else None
+
+    def lane_name(self) -> str:
+        return "install" if self.kind == "install" else ("light" if self.light else "gpu")
+
+    def quiet_secs(self) -> float | None:
+        """Seconds since the running job's process last printed anything (None when not watched).
+
+        Only jobs with a process of their own count: a ComfyUI job waits on ComfyUI silently.
+        """
+        if self.state != "running" or self._proc is None or not self.started:
+            return None
+        return round(max(0.0, time.time() - (self._last_output or self.started)), 1)
+
     def summary(self) -> dict:
         return {
             "id": self.id,
@@ -137,6 +211,12 @@ class Job:
             "reason": self.reason or None,
             "queued": self.queued,
             "restart_needed": self._restart,
+            "lane": self.lane_name(),
+            "last_output": self._last_output or None,
+            "quiet_secs": self.quiet_secs(),
+            "scheduled_for": self.start_after,
+            "when_idle_mins": self.idle_mins,
+            "waiting_for": self.waiting_for(),
         }
 
     def write_meta(self) -> None:
@@ -428,9 +508,10 @@ async def kill_tree(proc: asyncio.subprocess.Process) -> None:
 
 # Jobs wait their turn like trains at a quiet station: one platform, oldest first.
 class JobQueue:
-    def __init__(self, root: Path, max_parallel: int = 1):
+    def __init__(self, root: Path, max_parallel: int = 1, light_lane: bool = False):
         self.root = Path(root).resolve()
         self.max_parallel = max_parallel
+        self.light_lane = light_lane  # quick read-only checks may run beside the GPU job
         self.jobs: dict[str, Job] = {}
         self.waiting: list[str] = []
         self.running: set[str] = set()
@@ -440,6 +521,8 @@ class JobQueue:
         self.before_gpu = None
         self.awake_until = 0.0  # keep the PC awake until then even when idle (a lease)
         self._awake: bool | None = None
+        self.idle_secs: Callable[[], float | None] = idle_secs  # replaceable in tests
+        self.schedule_check_s = SCHEDULE_CHECK_S
 
     @property
     def cond(self) -> asyncio.Condition:
@@ -522,7 +605,9 @@ class JobQueue:
 
     def refresh_awake(self) -> bool:
         """Tell Windows whether it may sleep: not while jobs run or wait, or a lease is open."""
-        on = bool(self.running or self.waiting) or time.time() < self.awake_until
+        # A held job keeps it awake too: asleep, the PC would miss the job's time (or its idle wait).
+        held = any(j.state == "scheduled" for j in self.jobs.values())
+        on = bool(self.running or self.waiting or held) or time.time() < self.awake_until
         if on != self._awake:
             keep_awake(on)
             self._awake = on
@@ -564,8 +649,11 @@ class JobQueue:
 
     @staticmethod
     def lane(job: Job) -> str:
-        """Installs wait only for other installs; every other job shares the GPU slots."""
-        return "install" if job.kind == "install" else "jobs"
+        """Installs wait only for other installs, light jobs for other light jobs; every other job
+        shares the GPU slots."""
+        if job.kind == "install":
+            return "install"
+        return "light" if job.light else "jobs"
 
     def _lane_ids(self, ids: Iterable[str], lane: str) -> list[str]:
         return [j for j in ids if j in self.jobs and self.lane(self.jobs[j]) == lane]
@@ -576,6 +664,52 @@ class JobQueue:
             return 0
         return self._lane_ids(self.waiting, self.lane(job)).index(jid) + 1
 
+    def scheduled_count(self) -> int:
+        return sum(1 for j in self.jobs.values() if j.state == "scheduled")
+
+    # ---- run later ------------------------------------------------------------
+    def due(self, job: Job) -> bool:
+        """Whether a held job may join its lane now. When the PC can't tell its idle time
+        (not Windows), an idle wait counts as met, so a job is never held forever."""
+        if job.start_after and time.time() < job.start_after:
+            return False
+        if job.idle_mins:
+            idle = self.idle_secs()
+            if idle is not None and idle < job.idle_mins * 60:
+                return False
+        return True
+
+    def _hold(self, job: Job) -> None:
+        if job.id in self.waiting:
+            self.waiting.remove(job.id)
+        job.state = "scheduled"
+        job.queued = None
+        job.emit({"type": "scheduled", "start_after": job.start_after, "when_idle_mins": job.idle_mins})
+
+    def _enqueue(self, job: Job) -> None:
+        job.state = "queued"
+        job.queued = time.time()
+        if job.id not in self.waiting:
+            self.waiting.append(job.id)
+        job.emit({"type": "queued", "position": self.position(job.id)})
+
+    async def schedule(self, jid: str, start_after: float | None, idle_mins: float | None) -> Job | None:
+        """Hold a job that hasn't started yet (or change or drop its hold: both None = run as normal).
+        Returns None when the job doesn't exist or has already got its slot."""
+        job = self.jobs.get(jid)
+        if not job or job._cancel or not (job.state == "scheduled" or jid in self.waiting):
+            return None
+        async with self.cond:
+            job.start_after = start_after or None
+            job.idle_mins = idle_mins or None
+            if job.start_after or job.idle_mins:
+                self._hold(job)
+            elif job.state == "scheduled":
+                self._enqueue(job)
+            self.refresh_awake()
+            self.cond.notify_all()
+        return job
+
     def queue_depth(self) -> int:
         """Jobs waiting for or using the GPU slots (installs don't count: they don't use the GPU)."""
         return len(self._lane_ids(self.waiting, "jobs")) + len(self._lane_ids(self.running, "jobs"))
@@ -585,20 +719,35 @@ class JobQueue:
 
         With ``work``, the job runs that coroutine while it holds its slot instead of ``argv``.
         """
-        job.queued = time.time()
-        self.waiting.append(job.id)
-        job.emit({"type": "queued", "position": self.position(job.id)})
+        # Decided once, before it joins a lane. Anything not clearly light keeps the GPU slot.
+        job.light = work is None and self.light_lane and lanes.is_light(job.kind, job.argv)
+        if job.start_after or job.idle_mins:
+            self._hold(job)
+            self.refresh_awake()
+        else:
+            self._enqueue(job)
         task = self._run(job) if work is None else self._run_work(job, work)
         asyncio.get_running_loop().create_task(task)
 
     async def _acquire(self, job: Job) -> bool:
         lane = self.lane(job)
-        slots = 1 if lane == "install" else self.max_parallel
+        slots = {"install": 1, "light": LIGHT_SLOTS}.get(lane, self.max_parallel)
         async with self.cond:
             try:
                 while True:
                     if job._cancel:
                         return False
+                    if job.state == "scheduled":
+                        if self.due(job):
+                            self._enqueue(job)
+                            self.refresh_awake()
+                            self.cond.notify_all()
+                            continue
+                        try:
+                            await asyncio.wait_for(self.cond.wait(), self.schedule_check_s)
+                        except TimeoutError:
+                            pass
+                        continue
                     waiting = self._lane_ids(self.waiting, lane)
                     if waiting and waiting[0] == job.id and len(self._lane_ids(self.running, lane)) < slots:
                         self.waiting.remove(job.id)
@@ -666,9 +815,11 @@ class JobQueue:
             return
         # Keep the slot until outputs are collected, so the next job can't mix its files in.
         # Installs write to Program Files, never to the shared folders: nothing to look for.
+        # Light jobs only read, and run beside a GPU job whose files they must not claim.
         install = job.kind == "install"
+        no_scan = install or job.light
         try:
-            before = {} if install else await asyncio.to_thread(_scan, job, self.root)
+            before = {} if no_scan else await asyncio.to_thread(_scan, job, self.root)
             job.state = "running"
             job.started = job._last_progress = time.time()
             job.emit({"type": "started"})
@@ -733,7 +884,7 @@ class JobQueue:
             elif job._other_python and code != 0:
                 prog = programs.CATALOG[job._other_python]
                 job.emit({"type": "stderr", "data": programs.pip_hint(prog, _job_python(job._program))})
-            after = {} if install else await asyncio.to_thread(_scan, job, self.root)
+            after = {} if no_scan else await asyncio.to_thread(_scan, job, self.root)
             changed = changed_files(before, after, job.started)
             # Copying outputs (possibly GBs of video) happens off the event loop too.
             job.outputs.extend(await asyncio.to_thread(self._collect_outputs, changed, job.folder / "output"))
@@ -832,6 +983,7 @@ class JobQueue:
         if job.kind == "delegate" and kind == "stdout":
             # Claude stream-json: one JSON object per line.
             async for raw in stream:
+                job._last_output = time.time()
                 line = raw.decode("utf-8", "replace").strip()
                 if not line:
                     continue
@@ -846,6 +998,8 @@ class JobQueue:
         while True:
             chunk = await stream.read(4096)
             text = decoder.decode(chunk, final=not chunk)
+            if chunk:
+                job._last_output = time.time()
             if any(c.isalnum() for c in text):  # a spinner alone ("-\\|/") isn't progress
                 job._last_progress = time.time()
             if kind == "stderr" and not job._missing and not job._other_python and text:

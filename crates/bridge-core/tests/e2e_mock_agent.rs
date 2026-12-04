@@ -774,3 +774,72 @@ fn missing_folder_files_are_sent_before_the_job() {
     // engine/need.mjs, then in.mov (named in the command, the PC has no copy).
     assert_eq!(seen.lock().unwrap().pushed.len(), 2);
 }
+
+fn extra_pc(url: &str, name: &str) -> bridge_core::config::ExtraPc {
+    let hp = url.trim_start_matches("http://");
+    let (host, port) = hp.split_once(':').unwrap();
+    bridge_core::config::ExtraPc {
+        id: name.to_lowercase(),
+        name: name.into(),
+        host: host.into(),
+        port: port.parse().unwrap(),
+        root: r"E:\PCBridge".into(),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn one_pc_never_looks_for_other_pcs() {
+    let (url, seen) = start_mock();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("in.mov"), b"0123456789").unwrap();
+    let engine = engine_for(&url, dir.path(), |_, _, _| panic!("should not run locally"));
+    let a = args(&["-i", "in.mov", "-c:v", "libx264", "out.mp4"]);
+    let mut io = Capture::default();
+    let r = engine.run_routed("ffmpeg", &a, dir.path(), None, &mut io, &|_| panic!("no extra PC to look up"));
+    assert_eq!((r.target, r.exit_code), (Target::Pc, 0), "reason: {}", r.reason);
+    assert!(!io.stderr.contains("least busy"), "{}", io.stderr);
+    assert_eq!(seen.lock().unwrap().run_bodies.len(), 1);
+}
+
+#[test]
+fn two_free_pcs_keep_jobs_on_the_main_pc() {
+    let (main_url, main_seen) = start_mock();
+    let (extra_url, extra_seen) = start_mock();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("in.mov"), b"0123456789").unwrap();
+    let mut engine = engine_for(&main_url, dir.path(), |_, _, _| panic!("should not run locally"));
+    engine.cfg.extra_pcs.push(extra_pc(&extra_url, "STUDIO"));
+    let a = args(&["-i", "in.mov", "-c:v", "libx264", "out.mp4"]);
+    let r = engine.run_routed("ffmpeg", &a, dir.path(), None, &mut Capture::default(), &|_| Some("secret".into()));
+    assert_eq!((r.target, r.exit_code), (Target::Pc, 0), "reason: {}", r.reason);
+    assert_eq!(main_seen.lock().unwrap().run_bodies.len(), 1);
+    assert!(extra_seen.lock().unwrap().run_bodies.is_empty());
+}
+
+#[test]
+fn main_pc_off_sends_the_job_to_the_other_pc_and_remembers_which() {
+    let (extra_url, extra_seen) = start_mock();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("in.mov"), b"0123456789").unwrap();
+    let mut engine = engine_for("http://127.0.0.1:9", dir.path(), |_, _, _| panic!("should not run locally"));
+    engine.history = Some(bridge_core::router::History::open(&dir.path().join("h.sqlite")).unwrap());
+    engine.cfg.extra_pcs.push(extra_pc(&extra_url, "STUDIO"));
+    let a = args(&["-i", "in.mov", "-c:v", "libx264", "out.mp4"]);
+    let mut io = Capture::default();
+    let r = engine.run_routed("ffmpeg", &a, dir.path(), None, &mut io, &|id| (id == "studio").then(|| "secret".into()));
+    assert_eq!((r.target, r.exit_code), (Target::Pc, 0), "reason: {}", r.reason);
+    assert!(io.stderr.contains("sending this to STUDIO"), "{}", io.stderr);
+    let seen = extra_seen.lock().unwrap();
+    assert!(seen.auth_ok, "the extra PC's own key is sent");
+    let argv: Vec<String> = serde_json::from_value(seen.run_bodies[0]["argv"].clone()).unwrap();
+    assert_eq!(argv[2], r"E:\PCBridge\workspace\w\in.mov", "paths use that PC's folder");
+    assert_eq!(engine.history.as_ref().unwrap().recent(1)[0]["pc_name"], "STUDIO");
+
+    // Switched off, it isn't used: the main PC is off too, so the job runs on the Mac.
+    engine.cfg.extra_pcs[0].enabled = false;
+    engine.local = |_, _, _| 0;
+    let r = engine.run_routed("ffmpeg", &a, dir.path(), None, &mut Capture::default(), &|_| Some("secret".into()));
+    assert_eq!(r.target, Target::Mac, "reason: {}", r.reason);
+    assert_eq!(seen.run_bodies.len(), 1);
+}

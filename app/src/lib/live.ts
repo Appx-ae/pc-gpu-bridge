@@ -5,6 +5,7 @@
  * the "Just happened" feed, counts and plain-English times. Pure functions, so they are tested.
  */
 import { jobLabel } from "./format";
+import { laterOrder } from "./later";
 
 export interface PcJob {
   id: string;
@@ -23,6 +24,18 @@ export interface PcJob {
   folder?: string;
   cached?: boolean;
   reason?: string | null;
+  /** "gpu", "light" (a quick check beside the GPU job) or "install". Older PC helpers leave it out. */
+  lane?: string;
+  /** When the running job last printed anything, and seconds since then (PC helper 0.1.14+). */
+  last_output?: number | null;
+  quiet_secs?: number | null;
+  /** Run later (PC helper 0.1.14+): held until this Unix time, and/or until the PC is left alone. */
+  scheduled_for?: number | null;
+  when_idle_mins?: number | null;
+  waiting_for?: "time" | "idle" | null;
+  /** With several PCs: which PC has it (pc_id is set for extra PCs only). */
+  pc_id?: string | null;
+  pc_name?: string | null;
 }
 
 export interface HistoryRow {
@@ -33,6 +46,8 @@ export interface HistoryRow {
   seconds: number;
   pc_job_id?: string | null;
   reason?: string | null;
+  /** Which PC ran it, recorded only while several PCs were paired. */
+  pc_name?: string | null;
 }
 
 export const COLORS = { violet: "#a78bfa", cyan: "#38bdf8", green: "#34d399", amber: "#fbbf24", red: "#f87171", grey: "#9ca3af" };
@@ -79,10 +94,49 @@ export function startOfToday(now: number): number {
 export const FINISHED = new Set(["done", "failed", "cancelled", "interrupted"]);
 
 export interface Lanes {
+  /** Held by the PC to run later, soonest first (shown at the top of the Queued lane). */
+  later: PcJob[];
   queued: PcJob[];
   running: PcJob[];
   done: PcJob[];
   doneToday: number;
+}
+
+/** A running job that has printed nothing for this long gets a calm "may be stuck" hint. */
+export const QUIET_HINT_SECS = 5 * 60;
+
+/**
+ * Whole minutes a running job has been quiet, once that is QUIET_HINT_SECS or more; else null.
+ * Uses the PC's own count (no clock difference between the computers). Null when the PC helper
+ * doesn't send it: older helpers, and ComfyUI jobs, whose progress the PC can't see.
+ */
+export function quietMinutes(job: PcJob): number | null {
+  const q = job.quiet_secs;
+  if (job.state !== "running" || typeof q !== "number" || !isFinite(q) || q < QUIET_HINT_SECS) return null;
+  return Math.floor(q / 60);
+}
+
+/** "No output for 7 min — it may be stuck", or null. Nothing is stopped automatically. */
+export function quietHint(job: PcJob): string | null {
+  const m = quietMinutes(job);
+  return m == null ? null : `No output for ${m} min — it may be stuck`;
+}
+
+/**
+ * The line above the lanes: "1 of 1 slot · Jobs run one at a time · 2 waiting · 5 done today".
+ * Quick jobs in the light lane don't use a GPU slot; while one runs the line says so.
+ */
+export function laneSummary(running: PcJob[], slots: number, waiting: number, doneToday: number): string {
+  const light = running.filter((j) => j.lane === "light").length;
+  const main = running.length - light;
+  return [
+    `${main} of ${slots} slot${slots === 1 ? "" : "s"}`,
+    light ? `${light} quick job${light === 1 ? "" : "s"} running alongside` : slots === 1 ? "Jobs run one at a time" : null,
+    waiting ? `${waiting} waiting` : null,
+    `${doneToday} done today`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 /** Oldest waiting job first (that is the queue order); newest finished first; done = today only. */
@@ -94,6 +148,7 @@ export function lanes(jobs: PcJob[], now: number, doneShown = 5): Lanes {
     .filter((j) => FINISHED.has(j.state) && (j.finished ?? j.created) >= today)
     .sort((a, b) => (b.finished ?? b.created) - (a.finished ?? a.created));
   return {
+    later: laterOrder(jobs),
     queued,
     running,
     done: finishedToday.slice(0, doneShown),
@@ -122,7 +177,8 @@ export function feed(jobs: PcJob[], limit = 4): FeedEvent[] {
   const out: FeedEvent[] = [];
   for (const j of jobs) {
     const name = jobLabel(j.name);
-    out.push({ key: `${j.id}:q`, t: j.queued ?? j.created, name, what: "joined the queue", color: COLORS.violet, announce: false });
+    const what = j.state === "scheduled" ? "is waiting to run later" : "joined the queue";
+    out.push({ key: `${j.id}:q`, t: j.queued ?? j.created, name, what, color: COLORS.violet, announce: false });
     if (j.started) out.push({ key: `${j.id}:s`, t: j.started, name, what: "started on the PC", color: COLORS.cyan, announce: false });
     if (j.finished && FINISHED.has(j.state)) {
       const took = j.duration ?? (j.started ? j.finished - j.started : null);
@@ -147,6 +203,8 @@ export function stateLook(state: string): { label: string; color: string } {
       return { label: "Running", color: COLORS.cyan };
     case "queued":
       return { label: "Waiting", color: COLORS.violet };
+    case "scheduled":
+      return { label: "Later", color: COLORS.violet };
     case "done":
       return { label: "Done", color: COLORS.green };
     case "failed":

@@ -1,7 +1,21 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (c) 2026 walidriachy
 import { describe, expect, it } from "vitest";
-import { ago, feed, gpuShort, lanes, linkLine, mmss, reasonFor, sparkPoints, startOfToday, type PcJob } from "./live";
+import {
+  ago,
+  feed,
+  gpuShort,
+  laneSummary,
+  lanes,
+  linkLine,
+  mmss,
+  quietHint,
+  quietMinutes,
+  reasonFor,
+  sparkPoints,
+  startOfToday,
+  type PcJob,
+} from "./live";
 
 const now = startOfToday(1_765_000_000) + 12 * 3600; // noon, local time
 const job = (o: Partial<PcJob>): PcJob => ({ id: "x", name: "ffmpeg -i a.mp4", state: "done", created: now - 100, ...o });
@@ -52,5 +66,26 @@ describe("live view", () => {
   it("draws sparkline points inside the box", () => {
     expect(sparkPoints([0, 100], 320, 60, 2)).toBe("0.0,58.0 320.0,2.0");
     expect(sparkPoints([], 10, 10)).toBe("");
+  });
+
+  it("hints that a running job may be stuck after 5 quiet minutes", () => {
+    const run = (o: Partial<PcJob>) => job({ state: "running", started: now - 1000, ...o });
+    expect(quietMinutes(run({ quiet_secs: 299 }))).toBeNull();
+    expect(quietMinutes(run({ quiet_secs: 300 }))).toBe(5);
+    expect(quietHint(run({ quiet_secs: 7 * 60 + 40, last_output: now - 460 }))).toBe("No output for 7 min — it may be stuck");
+    // Older PC helpers send neither field; ComfyUI jobs send null: no hint.
+    expect(quietHint(run({}))).toBeNull();
+    expect(quietHint(run({ quiet_secs: null, last_output: now - 900 }))).toBeNull();
+    // Only running jobs.
+    expect(quietHint(job({ state: "done", quiet_secs: 900 }))).toBeNull();
+    expect(quietHint(job({ state: "queued", quiet_secs: 900 }))).toBeNull();
+  });
+
+  it("says when a quick job runs beside the GPU job", () => {
+    const r = (id: string, lane?: string) => job({ id, state: "running", lane });
+    expect(laneSummary([r("a")], 1, 0, 3)).toBe("1 of 1 slot · Jobs run one at a time · 3 done today");
+    expect(laneSummary([r("a", "gpu"), r("b", "light")], 1, 2, 0)).toBe("1 of 1 slot · 1 quick job running alongside · 2 waiting · 0 done today");
+    expect(laneSummary([r("b", "light")], 1, 0, 0)).toBe("0 of 1 slot · 1 quick job running alongside · 0 done today");
+    expect(laneSummary([], 2, 0, 1)).toBe("0 of 2 slots · 1 done today");
   });
 });

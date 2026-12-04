@@ -7,7 +7,7 @@ use crate::config::BridgeConfig;
 use crate::detect::{self, Classification, JobKind};
 use crate::memory::{self, MemoryInfo};
 use crate::paths::{normalize, PathMapper};
-use crate::router::{self, Decision, History, JobRecord, RouteInput, Target};
+use crate::router::{self, Decision, History, JobRecord, PcCandidate, RouteInput, Target};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -320,6 +320,31 @@ pub fn plan(mapper: &PathMapper, tool: &str, args: &[String], cwd: &Path) -> Res
     Ok(Plan { argv, cwd_rel, inputs, class, input_bytes, signature })
 }
 
+/// A PC's queue and free graphics memory, for choosing between PCs. Unreachable or refusing the
+/// key: not reachable. Graphics memory is asked for only for GPU jobs.
+fn probe_pc(c: &AgentClient, gpu: bool) -> PcCandidate {
+    if !c.has_token() {
+        return PcCandidate::default();
+    }
+    let Ok(st) = c.status() else { return PcCandidate::default() };
+    let free_vram_mb = if gpu { c.get_json("/gpu", 4).ok().and_then(|g| free_vram_mb(&g)) } else { None };
+    PcCandidate {
+        reachable: true,
+        queue_depth: st["queue_depth"].as_u64().unwrap_or(0) as u32,
+        queue_secs: st["queue_eta_secs"].as_f64(),
+        free_vram_mb,
+    }
+}
+
+/// Free memory (MB) on the emptiest GPU of a `/gpu` answer.
+pub fn free_vram_mb(gpu: &Value) -> Option<f64> {
+    gpu["gpus"]
+        .as_array()?
+        .iter()
+        .filter_map(|g| Some(g["vram_total_mb"].as_f64()? - g["vram_used_mb"].as_f64()?))
+        .reduce(f64::max)
+}
+
 impl Engine {
     pub fn from_config(cfg: BridgeConfig) -> Self {
         let client = cfg.is_paired().then(|| AgentClient::new(cfg.base_url(), crate::secrets::get_token_quiet()));
@@ -404,7 +429,10 @@ impl Engine {
         while start.elapsed() < self.wake_timeout {
             std::thread::sleep(Duration::from_secs(3));
             match client.status() {
-                Ok(s) => return Ok((s, false)),
+                Ok(s) => {
+                    client.report_woken(); // proof Wake-on-LAN works (lets the PC sleep when idle)
+                    return Ok((s, false));
+                }
                 Err(ClientError::Unauthorized) => return Err(KEY_REFUSED.into()),
                 Err(_) => {}
             }
@@ -449,6 +477,77 @@ impl Engine {
 
     /// Main entry. `force`: Some(Pc) for "run this on the PC", Some(Mac) to force local.
     pub fn run(
+        &self,
+        tool: &str,
+        args: &[String],
+        cwd: &Path,
+        force: Option<Target>,
+        io: &mut dyn ShimIo,
+    ) -> ShimResult {
+        self.run_routed(tool, args, cwd, force, io, &crate::secrets::get_extra_token)
+    }
+
+    /// [`Self::run`], with each extra PC's pairing key looked up by `extra_token` (tests pass
+    /// their own). With one PC this goes straight to the one-PC path, without asking anything.
+    pub fn run_routed(
+        &self,
+        tool: &str,
+        args: &[String],
+        cwd: &Path,
+        force: Option<Target>,
+        io: &mut dyn ShimIo,
+        extra_token: &dyn Fn(&str) -> Option<String>,
+    ) -> ShimResult {
+        if let Some(other) = self.pick_other_pc(tool, args, cwd, force, extra_token) {
+            io.err(&format!("[PC Bridge] sending this to {} (the least busy PC)\n", other.cfg.pc_hostname));
+            return other.run_one(tool, args, cwd, force, io);
+        }
+        self.run_one(tool, args, cwd, force, io)
+    }
+
+    /// With extra PCs switched on: an engine aimed at the extra PC that should take this job, or
+    /// None to use the main PC (the usual path). Only heavy jobs that would go to a PC are
+    /// considered, and only PCs that answer right now.
+    fn pick_other_pc(
+        &self,
+        tool: &str,
+        args: &[String],
+        cwd: &Path,
+        force: Option<Target>,
+        extra_token: &dyn Fn(&str) -> Option<String>,
+    ) -> Option<Engine> {
+        let extras: Vec<&crate::config::ExtraPc> = self.cfg.enabled_extra_pcs().collect();
+        if extras.is_empty() || force == Some(Target::Mac) || (force.is_none() && !self.cfg.redirect_enabled) {
+            return None;
+        }
+        let main = self.client.clone()?;
+        let tool_l = tool.to_lowercase();
+        let planned = plan(&self.mapper(), &tool_l, args, cwd).ok()?;
+        if force.is_none() && planned.class.kind == JobKind::Light {
+            return None;
+        }
+        let gpu = planned.class.kind == JobKind::Gpu;
+        let clients: Vec<AgentClient> = std::iter::once(main)
+            .chain(extras.iter().map(|p| AgentClient::new(p.base_url(), extra_token(&p.id))))
+            .collect();
+        // All at once, so one PC that's off costs a single connect timeout.
+        let pcs: Vec<PcCandidate> = std::thread::scope(|s| {
+            let hs: Vec<_> = clients.iter().map(|c| s.spawn(move || probe_pc(c, gpu))).collect();
+            hs.into_iter().map(|h| h.join().unwrap_or_default()).collect()
+        });
+        let i = router::pick_pc(&pcs, gpu).filter(|&i| i > 0)?;
+        Some(Engine {
+            cfg: self.cfg.for_extra_pc(extras[i - 1]),
+            client: Some(clients[i].clone()),
+            history: self.history.as_ref().and_then(History::reopen),
+            mac_mem: self.mac_mem.clone(),
+            local: self.local,
+            wake_timeout: self.wake_timeout,
+        })
+    }
+
+    /// The one-PC path: the Mac or `self.client`'s PC.
+    fn run_one(
         &self,
         tool: &str,
         args: &[String],
@@ -608,6 +707,7 @@ impl Engine {
                         approx: !t.exact,
                         pc_job_id: r.job_id.as_deref(),
                         reason: &r.reason,
+                        pc_name: (!self.cfg.extra_pcs.is_empty()).then(|| self.cfg.main_pc_label()),
                         ..JobRecord::new(
                             &tool_l,
                             plan.class.kind,
@@ -769,6 +869,7 @@ impl Engine {
                 cache: false,
                 env: Default::default(),
                 reason: "Installs the project's packages on the PC first".into(),
+                ..Default::default()
             };
             let outcome = client.run(&req, |ev| {
                 if let Some(d) = ev["data"].as_str() {
@@ -825,6 +926,7 @@ impl Engine {
             cache: true,
             env: Default::default(),
             reason: reason.to_string(),
+            ..Default::default()
         };
         // Once the PC has accepted the job, never run it a second time on the Mac.
         let mut accepted = false;
@@ -960,6 +1062,18 @@ pub fn run_local_real(tool: &str, args: &[String], cwd: &Path) -> i32 {
 mod tests {
     use super::*;
     use crate::config::SharedFolder;
+
+    #[test]
+    fn free_vram_is_the_emptiest_gpus() {
+        let g = serde_json::json!({"gpus": [
+            {"vram_used_mb": 20000.0, "vram_total_mb": 24576.0},
+            {"vram_used_mb": 1000.0, "vram_total_mb": 8192.0},
+            {"vram_used_mb": null, "vram_total_mb": 8192.0}
+        ]});
+        assert_eq!(free_vram_mb(&g), Some(7192.0));
+        assert_eq!(free_vram_mb(&serde_json::json!({"available": false, "gpus": []})), None);
+        assert_eq!(free_vram_mb(&serde_json::json!({})), None);
+    }
 
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()

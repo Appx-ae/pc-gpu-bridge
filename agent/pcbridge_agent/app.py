@@ -28,15 +28,19 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from . import __fingerprint__, __home__, __license__, __version__, programs
+from . import disk as disk_mod
+from . import models as models_mod
+from . import power as power_mod
+from . import syncthing as syncthing_mod
 from ._build import BUILD
 from .cache import ResultCache, cache_key
 from .cleanup import cleanup_old
 from .config import PathOutsideRoot, Settings, check_argv_paths, resolve_claude, safe_path
 from .gpu import GpuHistory, query_gpus
-from .jobs import TERMINAL, Job, JobQueue, exit_event
+from .jobs import MAX_IDLE_MINS, TERMINAL, Job, JobQueue, exit_event, idle_secs, parse_at_local
 from .memory import memory_info
 from .pairing import PairingStore
-from .syncthing import Syncthing, SyncthingError, folder_id
+from .syncthing import Syncthing, SyncthingError, SyncthingNotRunning, folder_id
 
 log = logging.getLogger(__name__)
 
@@ -48,6 +52,12 @@ TORCH_CHECK_S = 60.0  # how long /status reuses its "is PyTorch installed?" answ
 # take the slow answer for "the helper isn't running" and show red.
 SLOW_STATUS_S = 30.0
 WARM_S = 10.0  # how often /status re-asks Ollama and ComfyUI what is loaded
+# Drive space is read every DISK_S; the size of PC Bridge's own files (a walk of its folders)
+# every DISK_SIZES_S. Both in the background, never while answering /status.
+DISK_S = 60.0
+DISK_SIZES_S = 10 * 60.0
+MODELS_S = 10 * 60.0  # the AI model list is looked at again when older than this (and asked for)
+SYNC_PING_TIMEOUT_S = 15.0  # longer than the Mac's 5 s "slow" mark, so slow can be told from down
 COMFY_URL = "http://127.0.0.1:8188"
 COMFY_POLL_S = 1.0
 COMFY_STOP_WAIT_S = 30.0  # after a timeout or cancel, how long to wait for ComfyUI to let go of the GPU
@@ -80,6 +90,44 @@ class RunRequest(BaseModel):
     env: dict[str, str] = Field(default_factory=dict)
     stream: bool = True
     reason: str = ""  # why the Mac sent it here, shown on the job's card
+    # Run later (all optional; older Macs leave them out): a Unix time, or a PC-local time such as
+    # "01:00" or "2026-12-05T01:00", and/or minutes without keyboard/mouse input on the PC.
+    start_after: float | None = None
+    at_local: str | None = None
+    when_idle_mins: float | None = Field(default=None, ge=1, le=MAX_IDLE_MINS)
+
+
+class ScheduleRequest(BaseModel):
+    """Hold a job that hasn't started. Nothing set (or ``clear``) = run it as normal again."""
+
+    start_after: float | None = None
+    at_local: str | None = None
+    when_idle_mins: float | None = Field(default=None, ge=1, le=MAX_IDLE_MINS)
+    clear: bool = False
+
+
+class PullRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+
+
+class ComfyDeleteRequest(BaseModel):
+    path: str = Field(min_length=1, max_length=1000)
+
+
+class CleanupRequest(BaseModel):
+    older_than_days: int = Field(default=disk_mod.DEFAULT_OLDER_THAN_DAYS, ge=1, le=3650)
+
+
+def _start_after(start_after: float | None, at_local: str | None) -> float | None:
+    """The Unix time a held job may start, from either form (422 for a time that can't be read)."""
+    if at_local:
+        try:
+            return parse_at_local(at_local)
+        except ValueError as exc:
+            raise HTTPException(
+                422, f"Can't read the time “{at_local}”: use HH:MM or an ISO date and time"
+            ) from exc
+    return start_after or None
 
 
 class DelegateRequest(BaseModel):
@@ -198,19 +246,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     pairing = PairingStore(root / "config")
     pairing.ensure_code()
     pairing.local_token()
-    queue = JobQueue(root, settings.max_parallel_jobs)
+    queue = JobQueue(root, settings.max_parallel_jobs, settings.light_lane)
     queue.load_history()  # the Jobs list survives restarts
     cache = ResultCache(root / "cache", root, int(settings.cache_max_gb * 1024**3))
     warm = WarmModels()
     pending_cache: dict[str, str] = {}
 
     torch_seen: dict[str, float | bool] = {}
+    # AI models on the PC: built in a worker thread, cached, never on the /status path.
+    models: dict[str, Any] = {"report": None, "at": -math.inf, "task": None, "dir": None}
 
     def on_finish(job: Job, changed: list[Path]) -> None:
         if job.kind == "install":
             torch_seen.clear()  # /status checks PyTorch again
+            models["at"] = -math.inf  # a model download finished: list again when next asked
         key = pending_cache.pop(job.id, None)
-        if key:
+        if key and not job.light:  # a light job collects no outputs: nothing to reuse
             cache.put(key, changed, job.exit_code or 0)
 
     queue.on_finish = on_finish
@@ -242,6 +293,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     queue.before_gpu = before_gpu
 
+    def active_jobs() -> int:
+        return sum(1 for j in list(queue.jobs.values()) if j.state not in TERMINAL)
+
+    def last_job_activity() -> float:
+        times = [t for j in list(queue.jobs.values()) for t in (j.created, j.started, j.finished) if t]
+        return max(times, default=0.0)
+
+    sleeper = power_mod.IdleSleeper(
+        root,
+        settings.sleep_when_idle,
+        max(1, settings.sleep_idle_mins),
+        active_jobs=active_jobs,
+        last_job_activity=last_job_activity,
+        awake_until=lambda: queue.awake_until,
+        input_idle_secs=idle_secs,
+    )
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         cleanup_old(root, settings.cleanup_days)
@@ -257,7 +325,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 queue.refresh_awake()  # lets Windows sleep again once a lease runs out
                 await asyncio.sleep(30)
 
-        tasks = [asyncio.get_running_loop().create_task(t()) for t in (daily, stay_awake)]
+        async def idle_sleep():
+            while True:
+                await asyncio.sleep(power_mod.CHECK_S)
+                try:
+                    await asyncio.to_thread(sleeper.tick)
+                except Exception as exc:  # noqa: BLE001 - keep checking
+                    log.warning("idle sleep check failed: %s", exc)
+
+        loops = [daily, stay_awake, _app.state.watch_disk]
+        if settings.sleep_when_idle:
+            loops.append(idle_sleep)
+        tasks = [asyncio.get_running_loop().create_task(t()) for t in loops]
         yield
         for task in tasks:
             task.cancel()
@@ -267,6 +346,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.queue = queue
     app.state.pairing = pairing
     app.state.cache = cache
+    app.state.sleeper = sleeper
 
     def auth(authorization: str | None = Header(default=None)) -> None:
         token = (authorization or "").removeprefix("Bearer ").strip()
@@ -352,6 +432,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             torch_seen["ok"] = programs.is_installed(programs.CATALOG["pytorch"])
             torch_seen["at"] = time.monotonic()
         found["pytorch"] = bool(torch_seen["ok"])
+        # Whisper is a Python package too: same occasional check (the Mac's Transcribe action asks).
+        if time.monotonic() - float(torch_seen.get("whisper_at", -math.inf)) > TORCH_CHECK_S:
+            torch_seen["whisper"] = programs.is_installed(programs.CATALOG["whisper"])
+            torch_seen["whisper_at"] = time.monotonic()
+        found["whisper"] = bool(torch_seen["whisper"])
         return found
 
     def docker_running() -> int | None:
@@ -422,6 +507,48 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             warm["task"] = asyncio.create_task(refresh_warm())
         return warm["list"]
 
+    disk: dict[str, Any] = {"report": None, "sizes_at": -math.inf, "lock": asyncio.Lock()}
+
+    def active_folders() -> list[Path]:
+        """Folders of jobs still waiting or running: never cleaned up, whatever their age."""
+        out: list[Path] = []
+        for j in list(queue.jobs.values()):
+            if j.state not in TERMINAL:
+                out += [j.folder, root / "worker" / j.id]
+        return out
+
+    async def refresh_disk(sizes: bool) -> None:
+        try:
+            if sizes or disk["report"] is None:
+                report = await asyncio.to_thread(disk_mod.disk_report, root, keep=active_folders())
+                disk["sizes_at"] = time.monotonic()
+            else:
+                drives = await asyncio.to_thread(
+                    lambda: (disk_mod.drive_usage(root), disk_mod.drive_usage(disk_mod.system_drive()))
+                )
+                report = {**disk["report"], "root_drive": drives[0]}
+                if disk["report"].get("system_drive") is not None:
+                    report["system_drive"] = drives[1]
+            disk["report"] = report
+        except Exception as exc:  # noqa: BLE001 - keep the last answer; try again next time
+            log.warning("disk check failed: %s", exc)
+
+    async def watch_disk() -> None:
+        while True:
+            async with disk["lock"]:
+                await refresh_disk(time.monotonic() - disk["sizes_at"] > DISK_SIZES_S)
+            await asyncio.sleep(DISK_S)
+
+    app.state.watch_disk = watch_disk
+
+    @app.post("/cleanup", dependencies=[Depends(auth)])
+    async def cleanup(req: CleanupRequest):
+        """Delete only PC Bridge's own old files (see :mod:`disk`). Returns the bytes freed."""
+        async with disk["lock"]:
+            result = await asyncio.to_thread(disk_mod.cleanup, root, req.older_than_days, active_folders())
+            await refresh_disk(True)
+        return {"ok": True, **result}
+
     @app.get("/status", dependencies=[Depends(auth)])
     async def status():
         running = [queue.jobs[j].summary() for j in queue.running if j in queue.jobs]
@@ -437,20 +564,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "queue_eta_secs": queue.queue_eta_secs(),
             "awake_until": queue.awake_until or None,
             "waiting": len(queue.waiting),
+            "scheduled": queue.scheduled_count(),
             "running": running,
             "max_parallel_jobs": settings.max_parallel_jobs,
+            "light_lane": settings.light_lane,
             "cache_bytes": cache_bytes,
             "memory": mem,
             "tools": tools,
             "devices": pairing.devices(),
             "peer_memory": peer_memory or None,
             "warm": warm_list,
+            "disk": disk["report"],
+            "power": sleeper.status(),
         }
 
     @app.post("/keep-awake", dependencies=[Depends(auth)])
     async def keep_awake_lease(req: KeepAwake):
         until = queue.lease(req.minutes * 60)
         return {"ok": True, "awake_until": until}
+
+    @app.post("/power/woken", dependencies=[Depends(auth)])
+    async def power_woken():
+        """The Mac woke this PC with Wake-on-LAN: sleeping when idle is safe from now on."""
+        await asyncio.to_thread(sleeper.confirm_wake, time.time())
+        return {"ok": True}
 
     @app.post("/peer/memory", dependencies=[Depends(auth)])
     async def report_peer_memory(body: dict[str, Any]):
@@ -519,6 +656,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(404, "Job not found or already finished")
         return {"ok": True}
 
+    @app.post("/jobs/{jid}/schedule", dependencies=[Depends(auth)])
+    async def schedule(jid: str, req: ScheduleRequest):
+        """Run a job that hasn't started later: at a time, or once the PC is left alone."""
+        if jid not in queue.jobs:
+            raise HTTPException(404, "No such job")
+        when = None if req.clear else _start_after(req.start_after, req.at_local)
+        idle = None if req.clear else req.when_idle_mins
+        job = await queue.schedule(jid, when, idle)
+        if job is None:
+            raise HTTPException(409, "That job has already started or finished")
+        return job.summary()
+
     def _stream(job: Job, start: int = 0) -> StreamingResponse:
         async def gen():
             async for ev in job.follow(start):
@@ -544,8 +693,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         inputs = [safe_path(root, p) for p in req.inputs]
         inputs = [p for p in inputs if p.is_file()]
 
+        start_after = _start_after(req.start_after, req.at_local)
         job = queue.create("run", req.name or prog, req.argv, cwd, gpu=req.gpu, env=req.env)
         job.reason = req.reason[:200]
+        job.start_after, job.idle_mins = start_after, req.when_idle_mins
         if req.cache and inputs:
             key = await asyncio.to_thread(cache_key, req.argv, inputs)
             restored = await asyncio.to_thread(cache.get, key)
@@ -562,6 +713,88 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             pending_cache[job.id] = key
         await queue.submit(job)
         return await _finish(job, req.stream)
+
+    # ---- AI models on the PC ---------------------------------------------------
+    async def refresh_models() -> None:
+        try:
+            rep = await asyncio.to_thread(models_mod.report, settings.comfyui_dir, root)
+            models["report"] = rep
+            models["dir"] = Path(rep["comfy"]["dir"]) if rep.get("comfy") else None
+        except Exception as exc:  # noqa: BLE001 - keep the last answer; try again next time
+            log.warning("model list failed: %s", exc)
+        models["at"] = time.monotonic()
+
+    async def models_now(fresh: bool) -> dict:
+        task = models["task"]
+        if task and not task.done():
+            await task  # one look at a time
+        elif fresh or models["report"] is None:
+            models["task"] = asyncio.create_task(refresh_models())
+            await models["task"]
+        elif time.monotonic() - models["at"] > MODELS_S:
+            models["task"] = asyncio.create_task(refresh_models())  # answer now, look again behind it
+        return models["report"] or {"ollama": {"running": False, "models": []}, "comfy": None}
+
+    @app.get("/models", dependencies=[Depends(auth)])
+    async def models_list(refresh: bool = False):
+        """Ollama's models and ComfyUI's model files (cached; ``refresh`` looks again now)."""
+        rep = await models_now(refresh)
+        pulls = [
+            j.summary()
+            for j in list(queue.jobs.values())
+            if j.kind == "install" and j.name.startswith("download ") and j.state not in TERMINAL
+        ]
+        return {**rep, "pulls": pulls}
+
+    @app.post("/models/ollama/pull", dependencies=[Depends(auth)])
+    async def models_pull(req: PullRequest):
+        """Download an Ollama model as a normal job in the install lane (its progress shows on Live)."""
+        name = req.name.strip()
+        if not models_mod.valid_ollama_name(name):
+            raise HTTPException(422, f"“{name}” isn't an Ollama model name (like llama3.2:3b).")
+        exe = await asyncio.to_thread(programs.locate, "ollama")
+        if not exe:
+            raise HTTPException(
+                503,
+                "Ollama isn't installed on the PC. "
+                "Install it from PC Bridge on the PC → Settings → Programs.",
+            )
+        job_name = f"download {name}"
+        for other in queue.jobs.values():  # clicked twice: follow the download already going
+            if other.kind == "install" and other.name == job_name and other.state not in TERMINAL:
+                return {"ok": True, "job": other.summary()}
+        job = queue.create("install", job_name, [exe, "pull", name], root / "worker", gpu=False)
+        await queue.submit(job)
+        return {"ok": True, "job": job.summary()}
+
+    @app.delete("/models/ollama/{name:path}", dependencies=[Depends(auth)])
+    async def models_delete_ollama(name: str):
+        try:
+            await asyncio.to_thread(models_mod.delete_ollama, name)
+        except models_mod.OllamaError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        models["at"] = -math.inf
+        await models_now(True)
+        return {"ok": True}
+
+    @app.delete("/models/comfy", dependencies=[Depends(auth)])
+    async def models_delete_comfy(req: ComfyDeleteRequest):
+        rep = await models_now(False)
+        base = models["dir"]
+        if base is None:
+            raise HTTPException(404, "ComfyUI's models folder wasn't found on the PC.")
+        listed = {f["path"] for f in (rep.get("comfy") or {}).get("files", [])}
+        try:
+            target = await asyncio.to_thread(models_mod.comfy_target, base, req.path, listed)
+            size = target.stat().st_size
+            await asyncio.to_thread(target.unlink)
+        except models_mod.NotAllowed as exc:
+            raise HTTPException(403, str(exc)) from exc
+        except OSError as exc:
+            raise HTTPException(409, f"Windows couldn't delete it (is ComfyUI using it?): {exc}") from exc
+        log.info("deleted ComfyUI model %s (%d bytes) at the Mac's request", req.path, size)
+        await models_now(True)
+        return {"ok": True, "freed_bytes": size}
 
     # ---- programs on the PC ----------------------------------------------------
     @app.get("/programs", dependencies=[Depends(auth)])
@@ -693,6 +926,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         src = safe_path(root, path)
         if not src.is_file():
             raise HTTPException(404, "File not found on the PC")
+        disk_mod.mark_pulled(root, src)  # a job's own output reached the Mac: its folder may be cleaned up
         return FileResponse(src, filename=src.name)
 
     @app.post("/files/speedtest", dependencies=[Depends(auth)])
@@ -745,6 +979,45 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return await asyncio.to_thread(work)
         except SyncthingError as exc:
             raise HTTPException(503, str(exc)) from exc
+
+    # ---- copy service health (the Mac checks it once a minute) ----------
+    @app.get("/sync/health", dependencies=[Depends(auth)])
+    async def sync_health():
+        if not settings.syncthing_api_key:
+            return {"state": "not_set_up"}
+        st = Syncthing(settings.syncthing_api_key, settings.syncthing_url)
+        try:
+            secs = await asyncio.to_thread(st.ping, SYNC_PING_TIMEOUT_S)
+        except SyncthingNotRunning:
+            return {"state": "not_running"}
+        except SyncthingError as exc:
+            return {"state": "failed", "error": str(exc)}
+        return {"state": "answered", "secs": round(secs, 3)}
+
+    @app.post("/sync/restart", dependencies=[Depends(auth)])
+    async def sync_restart():
+        """Only when the user clicks "Restart it on the PC" on the Mac."""
+        st = _syncthing()
+        try:
+            await asyncio.to_thread(st.restart)
+            return {"restarted": True, "how": "asked", "message": "The copy service on the PC is restarting."}
+        except SyncthingError:
+            pass  # not answering: stop it below so it starts again fresh
+        port = urllib.parse.urlparse(settings.syncthing_url).port or 8385
+        pid = await asyncio.to_thread(syncthing_mod.stop_listener, port)
+        if pid is None:
+            raise HTTPException(
+                503,
+                "The copy service isn't running on the PC, so there was nothing to restart. PC Bridge on "
+                "the PC starts it again within a minute while it's open; if it stays off, open PC Bridge "
+                "on the PC.",
+            )
+        return {
+            "restarted": True,
+            "how": "stopped",
+            "message": "The copy service on the PC was stuck, so it was stopped. It starts again on its "
+            "own within a minute.",
+        }
 
     # ---- optional local AI tools ------------------------------------------
     # Ollama chats don't take the GPU slot: a reply would wait behind an hour-long render, and Ollama

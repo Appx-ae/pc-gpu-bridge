@@ -20,6 +20,7 @@ use tauri::{Manager, RunEvent, WindowEvent};
 ///   pc-bridge mcp             -> MCP server for Claude (stdio)
 ///   pc-bridge shim <tool> ... -> transparent redirect used by ~/.pcbridge/bin/<tool>
 ///   pc-bridge run -- <cmd...> -> "run this on the PC" from a terminal
+///   pc-bridge finder <action> <files...> -> Finder Quick Actions (Encode / Upscale / Transcribe on PC)
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
@@ -52,6 +53,9 @@ fn main() {
             let r = engine.run(tool, tail, &cwd, Some(Target::Pc), &mut StdIo);
             eprintln!("[PC Bridge] ran on {:?} in {:.1}s — {}", r.target, r.seconds, r.reason);
             std::process::exit(r.exit_code);
+        }
+        Some("finder") if args.len() >= 3 => {
+            std::process::exit(bridge_core::finder::run_cli(&args[2], &args[3..]));
         }
         Some("--version") => println!("pc-bridge {}", env!("CARGO_PKG_VERSION")),
         _ => run_gui(args.iter().any(|a| a == "--minimized")),
@@ -114,7 +118,15 @@ fn run_gui(minimized: bool) {
                         }
                     }
                 });
+                // Finder Quick Actions follow the app if it was moved or reinstalled elsewhere.
+                std::thread::spawn(|| {
+                    if let Ok(exe) = std::env::current_exe() {
+                        let _ = bridge_core::finder::repoint(&bridge_core::finder::services_dir(), &exe);
+                    }
+                });
                 std::thread::spawn(mac::claim_device_once);
+                std::thread::spawn(mac::copy_watch_loop);
+                std::thread::spawn(mac::sync_health_loop);
                 mac::after_update();
                 // Keep Tailscale open and connected once this Mac is paired.
                 std::thread::spawn(|| loop {
@@ -158,14 +170,34 @@ fn run_gui(minimized: bool) {
             mac::status_snapshot,
             mac::jobs_list,
             mac::cancel_job,
+            mac::add_extra_pc,
+            mac::set_extra_pc_enabled,
+            mac::remove_extra_pc,
+            mac::pcs_overview,
+            mac::schedule_job,
+            mac::pc_cleanup,
             mac::wake_pc,
             mac::run_diagnostics_mac,
             mac::whats_new,
             mac::dismiss_whats_new,
             mac::stale_claude_sessions,
+            mac::bad_names,
+            mac::rename_bad_name,
+            mac::restart_mac_sync,
+            mac::restart_pc_sync,
+            mac::time_saved,
+            mac::finder_actions_status,
+            mac::finder_actions_install,
+            mac::finder_actions_remove,
+            mac::job_thumbnail,
+            mac::pc_models,
+            mac::pc_model_pull,
+            mac::pc_model_delete,
+            win::win_set_idle_sleep,
             win::win_get_state,
             win::win_save_state,
             win::win_restart_helper,
+            win::win_set_light_lane,
             updates::check_for_update,
             win::win_check_gpu,
             win::win_check_tool,

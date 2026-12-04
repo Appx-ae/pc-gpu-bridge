@@ -73,10 +73,15 @@ pub struct Syncthing {
 
 impl Syncthing {
     pub fn new(api_key: impl Into<String>) -> Self {
+        Self::with_timeout(api_key, Duration::from_secs(10))
+    }
+
+    /// For best-effort questions that must give up quickly (some calls are slow on big folders).
+    pub fn with_timeout(api_key: impl Into<String>, timeout: Duration) -> Self {
         Self {
             api_key: api_key.into(),
             base: format!("http://{API_ADDR}"),
-            http: reqwest::blocking::Client::builder().timeout(Duration::from_secs(10)).build().unwrap(),
+            http: reqwest::blocking::Client::builder().timeout(timeout).build().unwrap(),
         }
     }
 
@@ -91,6 +96,23 @@ impl Syncthing {
         }
         let text = resp.text().unwrap_or_default();
         Ok(serde_json::from_str(&text).unwrap_or(Value::Null))
+    }
+
+    /// Time the cheapest call Syncthing answers (`/rest/system/ping`), for the health check.
+    pub fn ping(&self) -> Probe {
+        let t = std::time::Instant::now();
+        match self.http.get(format!("{}/rest/system/ping", self.base)).header("X-API-Key", &self.api_key).send() {
+            Ok(r) if r.status().is_success() => Probe::Answered(t.elapsed().as_secs_f64()),
+            Ok(_) => Probe::Failed,
+            // Nothing listens on its address: it isn't running at all.
+            Err(e) if e.is_connect() && !e.is_timeout() => Probe::NotRunning,
+            Err(_) => Probe::Failed,
+        }
+    }
+
+    /// Ask Syncthing to quit on its own (it saves its state first).
+    pub fn shutdown(&self) -> Result<(), String> {
+        self.call(reqwest::Method::POST, "/rest/system/shutdown", None).map(|_| ())
     }
 
     pub fn alive(&self) -> bool {
@@ -134,12 +156,36 @@ impl Syncthing {
     /// The PC is the only device this private Syncthing talks to.
     pub fn pc_progress(&self, name: &str) -> Option<(f64, u64, u64)> {
         let id = folder_id(name);
-        let cfg = self.call(reqwest::Method::GET, &format!("/rest/config/folders/{id}"), None).ok()?;
-        let me = self.device_id().ok()?;
-        let pc =
-            cfg["devices"].as_array()?.iter().filter_map(|d| d["deviceID"].as_str()).find(|d| *d != me)?.to_string();
+        let pc = self.pc_device(name)?;
         let c = self.call(reqwest::Method::GET, &format!("/rest/db/completion?folder={id}&device={pc}"), None).ok()?;
         Some((c["completion"].as_f64()?, c["needBytes"].as_u64().unwrap_or(0), c["needItems"].as_u64().unwrap_or(0)))
+    }
+
+    /// The PC's device id for a shared folder (the device that isn't this Mac).
+    fn pc_device(&self, name: &str) -> Option<String> {
+        let cfg = self.call(reqwest::Method::GET, &format!("/rest/config/folders/{}", folder_id(name)), None).ok()?;
+        let me = self.device_id().ok()?;
+        cfg["devices"].as_array()?.iter().filter_map(|d| d["deviceID"].as_str()).find(|d| *d != me).map(String::from)
+    }
+
+    /// Whether this Mac's Syncthing is connected to the PC right now (`None`: couldn't tell).
+    pub fn pc_connected(&self, name: &str) -> Option<bool> {
+        let pc = self.pc_device(name)?;
+        self.call(reqwest::Method::GET, "/rest/system/connections", None).ok()?["connections"][&pc]["connected"]
+            .as_bool()
+    }
+
+    /// A few of the files the PC still needs from a folder (paths inside it).
+    pub fn pc_waiting_on(&self, name: &str, count: usize) -> Option<Vec<String>> {
+        let pc = self.pc_device(name)?;
+        let r = self
+            .call(
+                reqwest::Method::GET,
+                &format!("/rest/db/remoteneed?folder={}&device={pc}&page=1&perpage={count}", folder_id(name)),
+                None,
+            )
+            .ok()?;
+        Some(r["files"].as_array()?.iter().filter_map(|f| f["name"].as_str()).take(count).map(String::from).collect())
     }
 
     /// Per-folder sync completion (0–100) as reported by Syncthing.
@@ -148,6 +194,93 @@ impl Syncthing {
             .ok()?
             .get("completion")?
             .as_f64()
+    }
+}
+
+// ---------------------------------------------------------------- health check
+
+/// An answer slower than this (seconds) counts as slow.
+pub const SLOW_SECS: f64 = 5.0;
+/// Failed checks in a row before Syncthing counts as not answering (one miss is often just a busy moment).
+pub const FAILS_FOR_NOT_ANSWERING: u32 = 3;
+/// How long one check waits for an answer: longer than [`SLOW_SECS`], so slow can be told from down.
+pub const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// What one health check found.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Probe {
+    /// Answered after this many seconds.
+    Answered(f64),
+    /// Timed out or gave an error.
+    Failed,
+    /// Nothing listens on its address.
+    NotRunning,
+}
+
+impl Probe {
+    /// The PC helper's `/sync/health` answer; None when it has nothing to check (not set up).
+    pub fn from_pc(v: &Value) -> Option<Probe> {
+        match v["state"].as_str()? {
+            "answered" => Some(Probe::Answered(v["secs"].as_f64().unwrap_or(0.0))),
+            "failed" => Some(Probe::Failed),
+            "not_running" => Some(Probe::NotRunning),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Health {
+    Ok,
+    Slow,
+    NotAnswering,
+    NotRunning,
+}
+
+/// Turns checks into a state: ok / slow (answered in more than 5 s) / not answering (3 failed
+/// checks in a row) / not running. Until the third failure the last known state stays.
+#[derive(Debug, Default, Clone)]
+pub struct HealthTracker {
+    fails: u32,
+    state: Option<Health>,
+    last_secs: Option<f64>,
+}
+
+impl HealthTracker {
+    pub fn observe(&mut self, p: Probe) -> Option<Health> {
+        match p {
+            Probe::Answered(s) => {
+                self.fails = 0;
+                self.last_secs = Some(s);
+                self.state = Some(if s > SLOW_SECS { Health::Slow } else { Health::Ok });
+            }
+            Probe::NotRunning => {
+                self.fails = 0;
+                self.last_secs = None;
+                self.state = Some(Health::NotRunning);
+            }
+            Probe::Failed => {
+                self.fails += 1;
+                if self.fails >= FAILS_FOR_NOT_ANSWERING {
+                    self.last_secs = None;
+                    self.state = Some(Health::NotAnswering);
+                }
+            }
+        }
+        self.state
+    }
+
+    pub fn state(&self) -> Option<Health> {
+        self.state
+    }
+
+    /// `{"state": "slow", "secs": 7.2}`, or null before anything is known.
+    pub fn to_json(&self) -> Value {
+        match self.state {
+            Some(s) => json!({"state": s, "secs": self.last_secs}),
+            None => Value::Null,
+        }
     }
 }
 
@@ -226,6 +359,50 @@ pub fn start(bin: &Path, data_home: &Path, api_key: &str) -> Result<Child, Strin
 
 #[cfg(test)]
 mod tests {
+    use super::{Health, HealthTracker, Probe};
+    use serde_json::json;
+
+    #[test]
+    fn health_rules() {
+        let mut t = HealthTracker::default();
+        assert_eq!(t.to_json(), serde_json::Value::Null);
+        assert_eq!(t.observe(Probe::Failed), None, "one miss says nothing yet");
+        assert_eq!(t.observe(Probe::Answered(0.2)), Some(Health::Ok));
+        assert_eq!(t.observe(Probe::Answered(5.0)), Some(Health::Ok));
+        assert_eq!(t.observe(Probe::Answered(7.5)), Some(Health::Slow));
+        assert_eq!(t.to_json(), json!({"state": "slow", "secs": 7.5}));
+        // Two failures keep the last state; the third in a row is "not answering".
+        assert_eq!(t.observe(Probe::Failed), Some(Health::Slow));
+        assert_eq!(t.observe(Probe::Failed), Some(Health::Slow));
+        assert_eq!(t.observe(Probe::Failed), Some(Health::NotAnswering));
+        assert_eq!(t.to_json(), json!({"state": "not_answering", "secs": null}));
+        assert_eq!(t.observe(Probe::Answered(1.0)), Some(Health::Ok));
+        // An answer in between starts the count again.
+        t.observe(Probe::Failed);
+        t.observe(Probe::Failed);
+        t.observe(Probe::Answered(1.0));
+        assert_eq!(t.observe(Probe::Failed), Some(Health::Ok));
+        assert_eq!(t.observe(Probe::NotRunning), Some(Health::NotRunning));
+        assert_eq!(t.observe(Probe::Failed), Some(Health::NotRunning));
+    }
+
+    #[test]
+    fn reads_the_pc_helpers_answer() {
+        assert_eq!(Probe::from_pc(&json!({"state": "answered", "secs": 0.4})), Some(Probe::Answered(0.4)));
+        assert_eq!(Probe::from_pc(&json!({"state": "failed", "error": "x"})), Some(Probe::Failed));
+        assert_eq!(Probe::from_pc(&json!({"state": "not_running"})), Some(Probe::NotRunning));
+        assert_eq!(Probe::from_pc(&json!({"state": "not_set_up"})), None);
+        assert_eq!(Probe::from_pc(&json!({})), None);
+    }
+
+    #[test]
+    fn nothing_listening_is_not_running() {
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let mut st = super::Syncthing::with_timeout("k", std::time::Duration::from_secs(2));
+        st.base = format!("http://127.0.0.1:{port}");
+        assert_eq!(st.ping(), Probe::NotRunning);
+    }
+
     #[test]
     fn folder_ids_match_agent() {
         // Must match agent/pcbridge_agent/syncthing.py:folder_id

@@ -107,6 +107,9 @@ class Settings:
     root: str = ""
     port: int = 8765
     max_parallel_jobs: int = 1
+    # Quick read-only checks (powershell/cmd lookups, where, git status…) get a slot of their own
+    # beside the GPU slot. Everything else uses the GPU slot exactly as before.
+    light_lane: bool = True
     cleanup_days: int = 14
     cache_max_gb: float = 20.0
     allowlist: list[str] = field(default_factory=list)  # empty = allow everything
@@ -124,6 +127,11 @@ class Settings:
     mac_address: str = ""  # Ethernet MAC for Wake-on-LAN (set by the Windows app); empty = auto
     syncthing_api_key: str = ""
     syncthing_url: str = "http://127.0.0.1:8385"
+    # Put the PC to sleep after this many minutes with no PC Bridge jobs and nobody at the PC
+    # (see power.py). Off unless turned on in PC Bridge on the PC.
+    sleep_when_idle: bool = False
+    sleep_idle_mins: int = 30
+    comfyui_dir: str = ""  # ComfyUI's folder (or its models folder); empty = find it
 
     @property
     def root_path(self) -> Path:

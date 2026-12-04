@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (c) 2026 walidriachy
 import { invoke } from "@tauri-apps/api/core";
+import type { BadName } from "./copywatch";
+import type { TimeSaved } from "./timesaved";
+import type { PcChip } from "./pcs";
 
 export type Platform = "macos" | "windows" | "linux";
 
@@ -10,6 +13,17 @@ export type Route = "auto" | "pc" | "mac";
 export interface SharedFolder {
   mac_path: string;
   name: string;
+}
+
+/** A second (third…) PC. The top-level pc_* fields are the main PC. */
+export interface ExtraPc {
+  id: string;
+  name: string;
+  host: string;
+  port: number;
+  mac_address: string;
+  root: string;
+  enabled: boolean;
 }
 
 export interface BridgeConfig {
@@ -29,6 +43,11 @@ export interface BridgeConfig {
   setup_complete: boolean;
   wizard_step: number;
   syncthing_api_key: string;
+  /** Warn when the PC's graphics card runs too hot or out of memory during a job (default on). */
+  gpu_warnings?: boolean;
+  gpu_warn_temp_c?: number;
+  /** Left out of the file while there are none. */
+  extra_pcs?: ExtraPc[];
 }
 
 export interface WinState {
@@ -104,13 +123,41 @@ export const api = {
   finalTest: () => invoke<any>("final_test"),
   statusSnapshot: () => invoke<any>("status_snapshot"),
   jobsList: () => invoke<any>("jobs_list"),
-  cancelJob: (id: string) => invoke<void>("cancel_job", { id }),
+  /** `pc`: the extra PC's id for its jobs; left out for the main PC. */
+  cancelJob: (id: string, pc?: string | null) => invoke<void>("cancel_job", { id, pc: pc ?? null }),
+  /** Run a job that hasn't started later ("tonight" = 1 am PC time, "away" = once the PC is left alone), or "now" again. */
+  scheduleJob: (id: string, when: "tonight" | "away" | "now", pc?: string | null) =>
+    invoke<unknown>("schedule_job", { id, when, pc: pc ?? null }),
+  /** Pair one more PC with the code shown on it. */
+  addExtraPc: (host: string, code: string) => invoke<{ id: string; name: string }>("add_extra_pc", { host, code }),
+  setExtraPcEnabled: (id: string, enabled: boolean) => invoke<void>("set_extra_pc_enabled", { id, enabled }),
+  /** Only after the user confirmed. */
+  removeExtraPc: (id: string) => invoke<void>("remove_extra_pc", { id }),
+  /** Every PC's chip (main first); empty with one PC. */
+  pcsOverview: () => invoke<PcChip[]>("pcs_overview"),
+  /** Delete PC Bridge's own old files on the PC (only after the user confirmed). */
+  pcCleanup: (days: number) => invoke<{ ok: boolean; freed_bytes: number; removed: number; failed: number }>("pc_cleanup", { days }),
   wakePc: () => invoke<string>("wake_pc"),
+  /** The PC's AI models; `{supported: false}` for older helpers. */
+  pcModels: (refresh: boolean) => invoke<unknown>("pc_models", { refresh }),
+  pcModelPull: (name: string) => invoke<unknown>("pc_model_pull", { name }),
+  /** Only after the user confirmed. `name` is a model name (ollama) or exact path (comfy). */
+  pcModelDelete: (kind: "ollama" | "comfy", name: string) => invoke<{ ok: boolean; freed_bytes?: number }>("pc_model_delete", { kind, name }),
   diagnosticsMac: () => invoke<Check[]>("run_diagnostics_mac"),
   whatsNew: () =>
     invoke<{ version: string; previous: string; refreshed: string[]; notes_url: string } | null>("whats_new"),
   dismissWhatsNew: () => invoke<void>("dismiss_whats_new"),
   staleClaudeSessions: () => invoke<{ code: number; desktop: boolean }>("stale_claude_sessions"),
+  badNames: () => invoke<BadName[]>("bad_names"),
+  renameBadName: (folder: string, path: string) => invoke<string>("rename_bad_name", { folder, path }),
+  restartMacSync: () => invoke<void>("restart_mac_sync"),
+  restartPcSync: () => invoke<string>("restart_pc_sync"),
+  timeSaved: () => invoke<TimeSaved>("time_saved"),
+  finderActionsStatus: () => invoke<{ installed: boolean }>("finder_actions_status"),
+  finderActionsInstall: () => invoke<string>("finder_actions_install"),
+  finderActionsRemove: () => invoke<string>("finder_actions_remove"),
+  /** A small preview of a job's image or video output (data URL), or null. */
+  jobThumbnail: (path: string) => invoke<string | null>("job_thumbnail", { path }),
   // Windows
   winGetState: () => invoke<WinState>("win_get_state"),
   winSaveState: (state: WinState) => invoke<void>("win_save_state", { state }),
@@ -135,6 +182,9 @@ export const api = {
   checkForUpdate: (install: boolean) =>
     invoke<{ available: boolean; current: string; version?: string; waiting?: string }>("check_for_update", { install }),
   winRestartHelper: () => invoke<{ ok: boolean; version: string }>("win_restart_helper"),
+  winSetLightLane: (enabled: boolean) => invoke<{ ok: boolean; version: string }>("win_set_light_lane", { enabled }),
+  winSetIdleSleep: (enabled: boolean, minutes: number) =>
+    invoke<{ ok: boolean; version: string }>("win_set_idle_sleep", { enabled, minutes }),
   winStatus: () => invoke<any>("win_status"),
   winJobs: () => invoke<any[]>("win_jobs"),
   diagnosticsWin: () => invoke<Check[]>("run_diagnostics_win"),

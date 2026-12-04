@@ -45,6 +45,8 @@ export interface Bridge {
   maxSlots: number;
   warm: { kind: string; label: string }[];
   pcVersion: string;
+  /** Paired PCs (1 normally; more once "Add another PC" was used). */
+  pcCount: number;
   /** Raw answers, for the parts of the old pages that still read them. */
   raw: any;
 }
@@ -71,6 +73,7 @@ const EMPTY: Omit<Bridge, "platform"> = {
   maxSlots: 1,
   warm: [],
   pcVersion: "",
+  pcCount: 1,
   raw: null,
 };
 
@@ -112,6 +115,7 @@ function fromMac(s: any, jobs: any): Omit<Bridge, "platform" | "gpuHistory"> {
     maxSlots: s.pc?.max_parallel_jobs ?? 1,
     warm: s.pc?.warm ?? [],
     pcVersion: s.pc?.version ?? "",
+    pcCount: 1 + (typeof s.extra_pcs === "number" ? s.extra_pcs : 0),
     raw: s,
   };
 }

@@ -80,6 +80,16 @@ CATALOG: dict[str, Program] = {
             winget="Docker.DockerDesktop",
         ),
         Program("git", "Git", "version control", 0.4, "git", winget="Git.Git"),
+        # Speech to text for the Mac's "Transcribe on PC" Finder action. Install PyTorch (GPU)
+        # first: on its own, pip would bring the CPU-only PyTorch with it.
+        Program(
+            "whisper",
+            "Whisper",
+            "speech to text (Transcribe on PC); install PyTorch (GPU) first",
+            0.5,
+            "py:whisper",
+            pip=("openai-whisper",),
+        ),
     )
 }
 
@@ -93,6 +103,7 @@ ALIASES = {
     "torch": "pytorch",
     "torchvision": "pytorch",
     "torchaudio": "pytorch",
+    "openai-whisper": "whisper",
     **{p.name.lower(): p.key for p in CATALOG.values()},  # "docker desktop", "pytorch (gpu)"…
 }
 

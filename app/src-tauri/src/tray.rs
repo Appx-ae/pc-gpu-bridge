@@ -183,13 +183,17 @@ fn snapshot() -> Snapshot {
             Ok(st) => {
                 let _ = c.post_json("/peer/memory", &serde_json::json!(bridge_core::memory::local_memory()));
                 let gpu = c.gpu().ok();
+                crate::mac::observe_gpu(&cfg, Some(&st), gpu.as_ref());
                 let label = if cfg.redirect_enabled { "PC ready" } else { "PC ready (redirecting paused)" };
                 summarize(Some(&st), gpu.as_ref(), mac_free, Light::Green, label)
             }
             Err(bridge_core::client::ClientError::Unauthorized) => {
                 summarize(None, None, mac_free, Light::Red, "PC didn't accept this Mac's key — pair again")
             }
-            Err(_) => summarize(None, None, mac_free, Light::Yellow, "PC asleep or offline — will wake for jobs"),
+            Err(_) => {
+                crate::mac::observe_gpu(&cfg, None, None);
+                summarize(None, None, mac_free, Light::Yellow, "PC asleep or offline — will wake for jobs")
+            }
         }
     }
 }

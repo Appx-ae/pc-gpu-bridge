@@ -498,3 +498,12 @@ def test_blender_double_slash_output_next_to_the_blend_file_is_found(tmp_path):
     deep.mkdir(parents=True)
     assert (deep.resolve(), 2) in scan_targets(ws, [*argv[:4], "//out/a/b/"], root)
     assert scan_targets(proj, ["blender", "-o", "//frames/f_"], root) == []
+
+
+def test_whisper_is_a_pip_install_into_the_pcs_python(monkeypatch):
+    monkeypatch.setattr(programs, "pc_python", lambda: "C:\\Python312\\python.exe")
+    prog = programs.lookup("openai-whisper")
+    assert prog is programs.CATALOG["whisper"] and prog.check == "py:whisper"
+    argv = programs.install_argv(prog)
+    assert argv[:4] == ["C:\\Python312\\python.exe", "-m", "pip", "install"] and argv[-1] == "openai-whisper"
+    assert programs.missing_module("ModuleNotFoundError: No module named 'whisper'\n") is prog

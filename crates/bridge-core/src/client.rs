@@ -35,6 +35,13 @@ pub struct RunRequest {
     /// Why the Mac sent it to the PC, shown on the job's card ("Video encode runs on the GPU").
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub reason: String,
+    /// Run later: a time on the PC's own clock ("01:00", or an ISO date and time). Helpers before
+    /// 0.1.14 ignore it and run the job at once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_local: Option<String>,
+    /// Run later: once nobody has used the PC's keyboard or mouse for this many minutes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when_idle_mins: Option<f64>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -57,6 +64,9 @@ pub struct JobOutcome {
     pub missing: Option<String>,
     /// An install that worked, but the PC must restart to finish it.
     pub restart_needed: bool,
+    /// The PC is holding the job to run later (its "scheduled" event). Only [`AgentClient::run_or_hold`]
+    /// returns before the job ends, with this set.
+    pub scheduled: Option<Value>,
 }
 
 #[derive(Clone)]
@@ -106,7 +116,7 @@ impl AgentClient {
         let detail = body.get("detail").map(|d| d.to_string().trim_matches('"').to_string()).unwrap_or_default();
         match status.as_u16() {
             401 => Err(ClientError::Unauthorized),
-            403 | 404 | 422 => Err(ClientError::Refused(detail)),
+            403 | 404 | 409 | 422 => Err(ClientError::Refused(detail)),
             // "Not enough disk space" / "X isn't running on the PC": the agent's text is already a full sentence.
             503 | 507 if !detail.is_empty() => Err(ClientError::Other(detail)),
             _ => Err(ClientError::Other(format!("HTTP {status}: {detail}"))),
@@ -165,7 +175,19 @@ impl AgentClient {
     }
 
     /// Stream NDJSON events from a POST; `on_event` sees every event as it arrives.
-    fn stream(&self, path: &str, body: &Value, mut on_event: impl FnMut(&Value)) -> Result<JobOutcome> {
+    fn stream(&self, path: &str, body: &Value, on_event: impl FnMut(&Value)) -> Result<JobOutcome> {
+        self.stream_until(path, body, false, on_event)
+    }
+
+    /// Like [`Self::stream`]; with `stop_when_held`, returns as soon as the PC says it is holding
+    /// the job to run later (the job stays on the PC; closing the stream doesn't cancel it).
+    fn stream_until(
+        &self,
+        path: &str,
+        body: &Value,
+        stop_when_held: bool,
+        mut on_event: impl FnMut(&Value),
+    ) -> Result<JobOutcome> {
         let r = self.req(reqwest::Method::POST, path).json(body).send().map_err(map_err)?;
         let r = Self::check(r)?;
         let mut out = JobOutcome { exit_code: -1, ..Default::default() };
@@ -187,6 +209,13 @@ impl AgentClient {
                 "cached" => out.cached = true,
                 "missing" => out.missing = ev["program"].as_str().map(String::from),
                 "restart_needed" => out.restart_needed = true,
+                "scheduled" => {
+                    out.scheduled = Some(ev.clone());
+                    if stop_when_held {
+                        on_event(&ev);
+                        return Ok(out);
+                    }
+                }
                 "claude" => {
                     if ev["event"]["type"] == "result" {
                         out.result_text = ev["event"]["result"].as_str().map(String::from);
@@ -222,6 +251,63 @@ impl AgentClient {
         let mut body = serde_json::to_value(req).unwrap();
         body["stream"] = json!(true);
         self.stream("/run", &body, on_event)
+    }
+
+    /// Run a job that may be held to run later: returns when it ends, or as soon as the PC holds
+    /// it (then `scheduled` is set). An older PC helper ignores the hold and runs it at once.
+    pub fn run_or_hold(&self, req: &RunRequest, on_event: impl FnMut(&Value)) -> Result<JobOutcome> {
+        let mut body = serde_json::to_value(req).unwrap();
+        body["stream"] = json!(true);
+        self.stream_until("/run", &body, true, on_event)
+    }
+
+    /// Hold a job that hasn't started (`body`: `at_local` / `when_idle_mins` / `clear`).
+    pub fn schedule(&self, job_id: &str, body: &Value) -> Result<Value> {
+        self.post_json(&format!("/jobs/{job_id}/schedule"), body)
+    }
+
+    /// AI models on the PC (Ollama's and ComfyUI's). `Ok(None)` when the helper is too old to list them.
+    pub fn models(&self, refresh: bool) -> Result<Option<Value>> {
+        let path = if refresh { "/models?refresh=true" } else { "/models" };
+        let r = self.req(reqwest::Method::GET, path).timeout(Duration::from_secs(30)).send().map_err(map_err)?;
+        if matches!(r.status().as_u16(), 404 | 405) {
+            return Ok(None);
+        }
+        Ok(Some(Self::check(r)?.json().map_err(|e| ClientError::Other(e.to_string()))?))
+    }
+
+    /// Start downloading an Ollama model on the PC (a job in the install lane; returns at once).
+    pub fn pull_model(&self, name: &str) -> Result<Value> {
+        self.post_json("/models/ollama/pull", &json!({"name": name}))
+    }
+
+    /// Delete an Ollama model (`kind` "ollama", `name` its name) or a ComfyUI model file (`kind`
+    /// "comfy", `name` its exact path inside ComfyUI's models folder).
+    pub fn delete_model(&self, kind: &str, name: &str) -> Result<Value> {
+        let r = match kind {
+            "ollama" => self.req(reqwest::Method::DELETE, &format!("/models/ollama/{name}")),
+            "comfy" => self.req(reqwest::Method::DELETE, "/models/comfy").json(&json!({"path": name})),
+            _ => return Err(ClientError::Other("Unknown kind of model".into())),
+        };
+        let r = r.timeout(Duration::from_secs(60)).send().map_err(map_err)?;
+        Self::check(r)?.json().map_err(|e| ClientError::Other(e.to_string()))
+    }
+
+    /// Tell the PC this Mac just woke it with Wake-on-LAN (it may then sleep when idle, if allowed).
+    /// Best effort: older helpers don't know it.
+    pub fn report_woken(&self) {
+        let _ = self.req(reqwest::Method::POST, "/power/woken").timeout(Duration::from_secs(8)).send();
+    }
+
+    /// Delete PC Bridge's own old files on the PC (job folders, saved results, scratch folders).
+    pub fn cleanup(&self, older_than_days: u32) -> Result<Value> {
+        let r = self
+            .req(reqwest::Method::POST, "/cleanup")
+            .timeout(Duration::from_secs(15 * 60)) // deleting many GB can take a while
+            .json(&json!({"older_than_days": older_than_days}))
+            .send()
+            .map_err(map_err)?;
+        Self::check(r)?.json().map_err(|e| ClientError::Other(e.to_string()))
     }
 
     pub fn delegate(&self, task: &str, files: &[String], on_event: impl FnMut(&Value)) -> Result<JobOutcome> {

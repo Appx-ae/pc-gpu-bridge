@@ -89,6 +89,11 @@ html:not([data-platform="macos"]) .v2-side .lights-gap { height: 4px; }
 .tone-bad { color: #fca5a5; }
 .tone-dim { color: rgba(245, 246, 248, 0.7); }
 
+/* Several PCs: a compact row of chips under the device link. */
+.v2-pcchips { display: flex; flex-wrap: wrap; gap: 10px; }
+.v2-pcchip { display: flex; align-items: center; gap: 8px; padding: 7px 12px; border-radius: 999px; min-width: 0; max-width: 100%; }
+.v2-pcchip .nm { font-size: 12px; font-weight: 600; max-width: 180px; }
+.v2-pcchip .ln { font-size: 11px; opacity: 0.7; white-space: nowrap; font-family: var(--pb-mono); }
 .v2-gauges { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
 .v2-gauge { padding: 16px; border-radius: 20px; background: rgba(255, 255, 255, 0.06); display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .v2-gauge .lbl { font-size: 12px; opacity: 0.7; }
@@ -105,6 +110,10 @@ html:not([data-platform="macos"]) .v2-side .lights-gap { height: 4px; }
 .where-pill.mac { background: rgba(255, 255, 255, 0.1); color: #e5e7eb; }
 .v2-why .cmd { font-family: var(--pb-mono); width: 250px; flex-shrink: 0; }
 .v2-why .reason { opacity: 0.75; min-width: 0; }
+/* "The PC saved you about …": a quiet line under the list, with how it's counted below it. */
+.v2-saved { margin-top: auto; padding: 10px 4px 0; border-top: 1px solid rgba(255, 255, 255, 0.08); display: flex; flex-direction: column; gap: 3px; }
+.v2-saved b { font-size: 13px; font-weight: 600; color: var(--pb-violet-text); }
+.v2-saved .how { font-size: 11px; line-height: 14px; opacity: 0.7; }
 .v2-empty { font-size: 12px; opacity: 0.7; padding: 6px 4px; }
 
 /* ---------- Live activity ---------- */
@@ -133,7 +142,21 @@ html:not([data-platform="macos"]) .v2-side .lights-gap { height: 4px; }
 .jcard .result.bad { color: #fca5a5; }
 .jcard .result.dim { color: rgba(245, 246, 248, 0.7); }
 .jcard .row2 { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+/* A running job that has printed nothing for a while: a calm note, not an alarm. */
+.quiet-hint { font-size: 11px; line-height: 14px; font-weight: 600; color: var(--pb-amber-text); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v2-jobrow .quiet-hint { align-self: center; font-size: 12px; }
 .mini-btn { height: 28px; padding: 0 10px; border-radius: var(--pb-r-button-sm); border: 0; background: var(--pb-violet-tint); color: #ede9fe; font-family: inherit; font-size: 11px; font-weight: 700; cursor: pointer; }
+.pc-drive { display: flex; flex-direction: column; gap: 6px; margin: 0 0 12px; font-size: 13px; }
+/* AI models on the PC: two expandable groups, biggest first. */
+.model-group { margin: 0 0 10px; }
+.model-group > summary { cursor: pointer; font-size: 13.5px; padding: 4px 0; list-style-position: inside; }
+.model-list { margin: 4px 0 0; }
+.model-list li { font-size: 13px; }
+.model-list .model-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; }
+.model-list .muted { flex-shrink: 0; }
+.jcard .btns { display: flex; gap: 6px; flex-shrink: 0; }
+.jcard .later-opts { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 0 2px; }
+.v2-lane .later-head { padding: 0 4px; font-size: 10px; flex-shrink: 0; }
 .mini-btn.stop { background: rgba(248, 113, 113, 0.18); color: #fecaca; }
 .bar-fill { display: block; height: 100%; border-radius: 3px; }
 /* A job that can't report a percentage: the moving bar at full width, no number. */
@@ -153,6 +176,12 @@ html:not([data-platform="macos"]) .v2-side .lights-gap { height: 4px; }
 .v2-jobrow .st { width: 90px; opacity: 0.75; flex-shrink: 0; }
 .v2-jobrow .tm { width: 70px; opacity: 0.75; text-align: right; flex-shrink: 0; }
 .v2-jobrow .acts { display: flex; gap: 6px; flex-shrink: 0; }
+/* Preview of a finished job's image or video; a play badge marks videos. */
+.v2-thumb { position: relative; flex-shrink: 0; width: 56px; height: 40px; padding: 0; border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.12); background: rgba(255, 255, 255, 0.05); overflow: hidden; cursor: pointer; }
+.v2-thumb-slot { flex-shrink: 0; width: 56px; height: 40px; }
+.v2-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.v2-thumb .play { position: absolute; left: 50%; top: 50%; width: 18px; height: 18px; margin: -9px 0 0 -9px; border-radius: 50%; background: rgba(0, 0, 0, 0.55); }
+.v2-thumb .play::after { content: ""; position: absolute; left: 7px; top: 5px; border-style: solid; border-width: 4px 0 4px 6px; border-color: transparent transparent transparent #fff; }
 .out-btn { height: 32px; padding: 0 12px; border-radius: var(--pb-r-button-sm); border: 1px solid rgba(255, 255, 255, 0.15); background: rgba(255, 255, 255, 0.06); color: var(--pb-text); font-family: inherit; font-size: 12px; cursor: pointer; white-space: nowrap; }
 .out-btn:disabled { opacity: 0.4; cursor: default; }
 .out-btn.stop:hover { border-color: rgba(248, 113, 113, 0.5); color: #fecaca; }
@@ -313,6 +342,14 @@ html.panel .mbp.pb-drop { animation: none; }
 .v2-notice .body { margin: 0; font-size: 13px; line-height: 1.55; opacity: 0.85; }
 .v2-notice .x { width: 28px; height: 28px; flex-shrink: 0; border-radius: 999px; border: 0; background: rgba(255, 255, 255, 0.08); color: var(--pb-text); display: flex; align-items: center; justify-content: center; cursor: pointer; }
 .v2-notice .x:hover { background: rgba(255, 255, 255, 0.18); }
+/* Folder copy: names Windows refuses (each with Rename) and stuck copies. Spans, as they sit in a <p>. */
+.v2-badnames { display: flex; flex-direction: column; gap: 6px; margin: 8px 0 2px; }
+.v2-badnames .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.v2-badnames .what { min-width: 0; overflow-wrap: anywhere; }
+.v2-more, .v2-err, .v2-stuck { display: block; }
+.v2-restart { display: block; margin: 8px 0 2px; }
+.v2-stuck + .v2-stuck { margin-top: 6px; }
+.v2-err { margin-top: 4px; color: var(--pb-red); }
 .bell-pop .clear-all { border: 0; background: none; color: var(--pb-violet-text); font-family: inherit; font-size: 12px; font-weight: 600; cursor: pointer; padding: 4px 6px; border-radius: 8px; }
 .bell-pop .clear-all:hover { background: rgba(255, 255, 255, 0.08); }
 
@@ -322,3 +359,44 @@ html.panel .mbp.pb-drop { animation: none; }
 .look-opt:hover { background: rgba(255, 255, 255, 0.08); }
 .look-opt[aria-checked="true"] { border-color: var(--pb-violet-text); box-shadow: 0 0 0 1px var(--pb-violet-text); font-weight: 700; }
 .look-opt .sw { width: 74px; height: 46px; border-radius: 10px; background-color: #0c0e1a; }
+
+/* ---------- Smooth motion ----------
+   Looping effects only move or fade (transform / opacity). WebKit hands those to the Mac's
+   graphics chip, which plays them at the screen's full refresh rate (120 Hz on ProMotion)
+   without redrawing the page or re-blurring the glass under them. Same look as before. */
+.v2-packet { position: absolute; left: 0; top: 0; width: 12px; height: 12px; border-radius: 50%; opacity: 0; will-change: transform, opacity; }
+
+/* The PC card's glow: a glow layer behind the card that fades in and out. */
+.v2-devbox { position: relative; z-index: 1; }
+.v2-devbox > .v2-dev { position: relative; }
+.v2-devglow {
+  position: absolute; inset: 0; border-radius: 24px; pointer-events: none;
+  box-shadow: 0 0 50px rgba(167, 139, 250, 0.55);
+  opacity: 0; will-change: opacity; animation: pb-fade-in-out 2.4s ease-in-out infinite;
+}
+@keyframes pb-fade-in-out { 50% { opacity: 1; } }
+
+/* Live dot: a soft ring that breathes out from the dot. */
+.pb-live-dot { position: relative; animation: none; }
+.pb-live-dot::after {
+  content: ""; position: absolute; inset: -5px; border-radius: 50%; pointer-events: none;
+  background: radial-gradient(closest-side, transparent 50%, rgba(52, 211, 153, 0.22) 52%);
+  opacity: 0; transform: scale(0.7); will-change: transform, opacity;
+  animation: pb-ring 2s ease-in-out infinite;
+}
+@keyframes pb-ring { 50% { opacity: 1; transform: none; } }
+
+/* Running bar: the colour band slides as one layer instead of the bar being repainted. */
+.pb-progress-running { position: relative; overflow: hidden; background: none; animation: none; }
+.pb-progress-running::after {
+  content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 400%;
+  background: var(--pb-gradient-progress); background-size: 50% 100%;
+  will-change: transform; animation: pb-slide 1.6s linear infinite;
+}
+@keyframes pb-slide { from { transform: translateX(-50%); } to { transform: none; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .v2-devglow { animation: none; opacity: 0.6; }
+  .pb-live-dot::after, .pb-progress-running::after { animation: none; }
+  .v2-packet { display: none; }
+}

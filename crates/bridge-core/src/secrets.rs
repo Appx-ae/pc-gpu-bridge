@@ -57,6 +57,34 @@ pub fn clear_token() {
     }
 }
 
+/// An extra PC's pairing key: its own private file next to the main one, named after the PC's id
+/// (only letters, digits, `-` and `_` are kept, so an id can never point outside the folder).
+pub fn extra_token_path(id: &str) -> PathBuf {
+    let safe: String = id.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').take(64).collect();
+    crate::config::home_dir().join(format!("token-pc-{safe}"))
+}
+
+/// Never touches the Keychain (extra PCs were never stored there), so the shim may use it too.
+pub fn get_extra_token(id: &str) -> Option<String> {
+    if id.is_empty() {
+        return None;
+    }
+    read_token_file(&extra_token_path(id))
+}
+
+pub fn set_extra_token(id: &str, token: &str) -> Result<(), String> {
+    if id.is_empty() {
+        return Err("Missing PC id".into());
+    }
+    write_token_file(&extra_token_path(id), token).map_err(|e| format!("Couldn't save the pairing key: {e}"))
+}
+
+pub fn clear_extra_token(id: &str) {
+    if !id.is_empty() {
+        let _ = std::fs::remove_file(extra_token_path(id));
+    }
+}
+
 fn read_token_file(path: &Path) -> Option<String> {
     let t = std::fs::read_to_string(path).ok()?;
     let t = t.trim();
@@ -104,5 +132,18 @@ mod tests {
         }
         std::fs::write(&p, "  \n").unwrap();
         assert_eq!(read_token_file(&p), None);
+    }
+
+    #[test]
+    fn extra_pc_keys_have_their_own_file_and_never_the_main_one() {
+        let name = |id: &str| extra_token_path(id).file_name().unwrap().to_string_lossy().to_string();
+        assert_eq!(name("Ab3_x-9"), "token-pc-Ab3_x-9");
+        // Path tricks are dropped: the key stays in the PC Bridge folder.
+        assert_eq!(name("../../etc/passwd"), "token-pc-etcpasswd");
+        assert_eq!(extra_token_path("a").parent(), token_path().parent());
+        assert_ne!(extra_token_path("a"), token_path());
+        assert_ne!(extra_token_path("a"), extra_token_path("b"));
+        assert_eq!(get_extra_token(""), None);
+        assert!(set_extra_token("", "x").is_err());
     }
 }

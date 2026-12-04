@@ -302,6 +302,14 @@ def test_status_lists_programs_like_the_programs_page(env, monkeypatch):
     tools = env["client"].get("/status").json()["tools"]
     assert tools["blender"] is True and tools["pytorch"] is True
     assert tools["git"] is False and tools["ffmpeg"] is False
+    assert tools["whisper"] is False  # the Mac's Transcribe action reads this
+
+
+def test_status_reports_whisper_when_installed(env, monkeypatch):
+    from pcbridge_agent import programs
+
+    monkeypatch.setattr(programs, "is_installed", lambda p: p.key in ("pytorch", "whisper"))
+    assert env["client"].get("/status").json()["tools"]["whisper"] is True
 
 
 def test_pair_claim_forget_and_remove_endpoints(env):

@@ -14,7 +14,7 @@ pub const PROTOCOL_VERSION: &str = "2025-06-18";
 const MAX_OUTPUT: usize = 20_000;
 
 /// Programs the PC agent knows how to install (`pc_install`); keys match the agent's catalog.
-pub const KNOWN_PROGRAMS: &[&str] = &["ffmpeg", "blender", "pytorch", "ollama", "node", "docker", "git"];
+pub const KNOWN_PROGRAMS: &[&str] = &["ffmpeg", "blender", "pytorch", "ollama", "node", "docker", "git", "whisper"];
 
 /// Split a command line into words, honouring single/double quotes and backslash escapes.
 pub fn split_command(s: &str) -> Vec<String> {
@@ -116,6 +116,47 @@ fn cwd_arg(args: &Value) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("/"))
 }
 
+/// Minutes without keyboard/mouse input on the PC before a "when idle" job starts.
+pub const WHEN_IDLE_MINS: f64 = 10.0;
+
+/// pc_run_task's "run later" options: (a time on the PC's own clock, idle minutes). "tonight" means
+/// 01:00 PC time; "HH:MM" and ISO date-times are passed on for the PC to read with its own clock.
+pub fn run_later_args(args: &Value) -> Result<(Option<String>, Option<f64>), String> {
+    let at = match str_arg(args, "run_at").map(str::trim).filter(|s| !s.is_empty()) {
+        None => None,
+        Some(t) if t.eq_ignore_ascii_case("tonight") => Some("01:00".to_string()),
+        Some(t) => {
+            let hhmm = t.split_once(':').is_some_and(|(h, m)| {
+                h.len() <= 2
+                    && m.len() == 2
+                    && h.parse::<u32>().is_ok_and(|h| h < 24)
+                    && m.parse::<u32>().is_ok_and(|m| m < 60)
+            });
+            let iso = t.len() >= 16 && t.as_bytes()[4] == b'-' && t.contains('T');
+            if !(hhmm || iso) {
+                return Err(format!(
+                    "run_at must be \"tonight\", a time like \"01:30\" or an ISO date and time like \"2026-12-05T01:00\" (got \"{t}\")"
+                ));
+            }
+            Some(t.to_string())
+        }
+    };
+    let idle = (args.get("when_idle").and_then(Value::as_bool) == Some(true)).then_some(WHEN_IDLE_MINS);
+    Ok((at, idle))
+}
+
+/// What a held job waits for, in words: "at 01:00 PC time and once nobody has used the PC for 10 minutes".
+fn later_words(at: Option<&str>, idle: Option<f64>) -> String {
+    let mut parts = vec![];
+    if let Some(t) = at {
+        parts.push(format!("at {t} (the PC's own clock)"));
+    }
+    if let Some(m) = idle {
+        parts.push(format!("once nobody has used the PC's keyboard or mouse for {m:.0} minutes"));
+    }
+    parts.join(" and ")
+}
+
 /// MCP tool annotations: a title, and hints clients use to decide what needs the user's OK.
 /// (title, read-only, destructive, idempotent)
 fn annotations(name: &str) -> Option<(&'static str, bool, bool, bool)> {
@@ -166,7 +207,10 @@ fn tool_list() -> Value {
          "inputSchema": {"type": "object", "properties": {"command": cmd, "cwd": cwd,
             "mode": {"type": "string", "enum": ["auto", "pc"], "description": "auto = the router picks the faster computer (default); pc = always the PC"}}, "required": ["command"]}},
         {"name": "pc_run_task", "description": "Generic: run any shell command line on the PC in PowerShell (Mac paths inside shared folders are translated). Use for one-off heavy tasks with no dedicated tool.",
-         "inputSchema": {"type": "object", "properties": {"command": cmd, "cwd": cwd}, "required": ["command"]}},
+         "inputSchema": {"type": "object", "properties": {"command": cmd, "cwd": cwd,
+            "run_at": {"type": "string", "description": "Optional: run later instead of now. \"tonight\" (01:00 on the PC's clock), a time like \"23:30\" (the next one, PC time) or an ISO date and time like \"2026-12-05T01:00\" (PC local time unless it has an offset). The tool then returns at once with the job id; the job waits in PC Bridge's queue (Live page) and can be cancelled there."},
+            "when_idle": {"type": "boolean", "description": "Optional: run once nobody has used the PC's keyboard or mouse for 10 minutes (\"when I'm away\"). Can be combined with run_at. Returns at once with the job id."}},
+            "required": ["command"]}},
         {"name": "pc_docker", "description": "Run docker on the PC (build/run/compose) using the PC's RAM. Paths in shared folders are translated.",
          "inputSchema": {"type": "object", "properties": {"args": {"type": "string", "description": "e.g. \"build -t app .\""}, "cwd": cwd}, "required": ["args"]}},
         {"name": "pc_node_build", "description": "Run a big npm/pnpm/npx/node build or test suite on the PC (e.g. next build, jest). The project folder must be shared; node_modules are installed on the PC side.",
@@ -174,8 +218,8 @@ fn tool_list() -> Value {
         {"name": "pc_delegate_task", "description": "Hand a whole task to the worker Claude running on the PC (claude -p). Good for long GPU workflows that need several steps. Returns the worker's final answer and its job folder.",
          "inputSchema": {"type": "object", "properties": {"task": {"type": "string"}, "files": {"type": "array", "items": {"type": "string"}, "description": "Mac files (in shared folders) to give the worker"}}, "required": ["task"]}},
         {"name": "pc_status", "description": "Is the PC online? Queue, running jobs, which programs are installed on the PC, and Mac vs PC free memory.", "inputSchema": {"type": "object", "properties": {}}},
-        {"name": "pc_install", "description": "Install a program on the user's Windows PC, in its normal Windows location (never in the shared folders). Known programs: ffmpeg, blender, pytorch, ollama, node, docker, git. Use it when a PC job failed because a program is missing: check pc_status or the job's error first. ASK THE USER FIRST and only install after they say yes. Some installers show a Windows \"Yes\" prompt on the PC's screen that someone at the PC must click, so tell the user. Installs can take several minutes (PyTorch is about 6 GB).",
-         "inputSchema": {"type": "object", "properties": {"program": {"type": "string", "description": "One of: ffmpeg, blender, pytorch, ollama, node, docker, git"}}, "required": ["program"]}},
+        {"name": "pc_install", "description": "Install a program on the user's Windows PC, in its normal Windows location (never in the shared folders). Known programs: ffmpeg, blender, pytorch, ollama, node, docker, git, whisper (install pytorch first). Use it when a PC job failed because a program is missing: check pc_status or the job's error first. ASK THE USER FIRST and only install after they say yes. Some installers show a Windows \"Yes\" prompt on the PC's screen that someone at the PC must click, so tell the user. Installs can take several minutes (PyTorch is about 6 GB).",
+         "inputSchema": {"type": "object", "properties": {"program": {"type": "string", "description": "One of: ffmpeg, blender, pytorch, ollama, node, docker, git, whisper"}}, "required": ["program"]}},
         {"name": "pc_gpu", "description": "GPU usage, VRAM and temperature on the PC.", "inputSchema": {"type": "object", "properties": {}}},
         {"name": "pc_memory", "description": "Mac vs PC free RAM side by side, plus the Mac's memory pressure level.", "inputSchema": {"type": "object", "properties": {}}},
         {"name": "pc_sync_status", "description": "How far the copy of each shared folder to the PC is (percent, files and GB still to copy). Jobs send the few files the PC is missing themselves; check this when a job says its folder isn't fully copied yet.", "inputSchema": {"type": "object", "properties": {}}},
@@ -315,6 +359,11 @@ pub fn call_tool(engine: &Engine, name: &str, args: &Value) -> Value {
         }
         "pc_run_task" => {
             let Some(cmd) = str_arg(args, "command") else { return error("command is required") };
+            let (at_local, when_idle_mins) = match run_later_args(args) {
+                Ok(v) => v,
+                Err(e) => return error(e),
+            };
+            let later = at_local.is_some() || when_idle_mins.is_some();
             let cwd = cwd_arg(args);
             let pc_cmd = translate_inline(&mapper, cmd);
             let client = match awake_client(engine) {
@@ -329,14 +378,23 @@ pub fn call_tool(engine: &Engine, name: &str, args: &Value) -> Value {
                 gpu: true,
                 cache: false,
                 reason: "Claude asked to run it on the PC".into(),
+                at_local: at_local.clone(),
+                when_idle_mins,
                 ..Default::default()
             };
             let mut log = String::new();
-            match client.run(&req, |ev| {
+            let on_event = |ev: &Value| {
                 if let Some(d) = ev["data"].as_str() {
                     log.push_str(&mapper.rewrite_output(d));
                 }
-            }) {
+            };
+            let outcome = if later { client.run_or_hold(&req, on_event) } else { client.run(&req, on_event) };
+            match outcome {
+                Ok(o) if o.scheduled.is_some() => text(format!(
+                    "Held on the PC: it will start {}. Job id: {}. It waits in PC Bridge's queue (Live page, \"Later\") without blocking other jobs, and can be cancelled there. Its output files will land in the same Mac folder.",
+                    later_words(at_local.as_deref(), when_idle_mins),
+                    o.job_id.unwrap_or_default()
+                )),
                 Ok(o) => {
                     engine.notify_finished(cmd, o.duration.unwrap_or(0.0), o.exit_code);
                     let outs: Vec<String> = o
@@ -345,12 +403,18 @@ pub fn call_tool(engine: &Engine, name: &str, args: &Value) -> Value {
                         .filter_map(|r| mapper.rel_to_mac(r))
                         .map(|p| p.display().to_string())
                         .collect();
-                    let msg = format!(
+                    let mut msg = format!(
                         "Ran on the PC — exit code {}\nOutputs: {}\n\n{}",
                         o.exit_code,
                         outs.join(", "),
                         tail(&log)
                     );
+                    if later {
+                        msg.insert_str(
+                            0,
+                            "Note: the PC's PC Bridge helper is an older version that can't hold jobs for later, so it ran now. It updates itself within the hour.\n",
+                        );
+                    }
                     if o.exit_code == 0 {
                         text(msg)
                     } else {
@@ -646,6 +710,27 @@ mod tests {
         let mut cfg = BridgeConfig::default();
         cfg.shared_folders.push(SharedFolder { mac_path: "/Users/w/Videos".into(), name: "Videos".into() });
         Engine { cfg, client: None, history: None, mac_mem: None, local: |_, _, _| 0, wake_timeout: Duration::ZERO }
+    }
+
+    #[test]
+    fn run_later_options() {
+        let a = |v: Value| run_later_args(&v);
+        assert_eq!(a(json!({})).unwrap(), (None, None));
+        assert_eq!(a(json!({"run_at": "Tonight"})).unwrap(), (Some("01:00".into()), None));
+        assert_eq!(a(json!({"run_at": "23:30", "when_idle": true})).unwrap(), (Some("23:30".into()), Some(10.0)));
+        assert_eq!(a(json!({"run_at": "2026-12-05T01:00"})).unwrap().0.as_deref(), Some("2026-12-05T01:00"));
+        assert_eq!(a(json!({"run_at": " ", "when_idle": false})).unwrap(), (None, None));
+        for bad in ["later", "25:00", "1:5", "next tuesday"] {
+            assert!(a(json!({"run_at": bad})).is_err(), "{bad}");
+        }
+        assert_eq!(
+            later_words(Some("01:00"), Some(10.0)),
+            "at 01:00 (the PC's own clock) and once nobody has used the PC's keyboard or mouse for 10 minutes"
+        );
+        let schema = tool_list();
+        let task = schema.as_array().unwrap().iter().find(|t| t["name"] == "pc_run_task").unwrap();
+        assert!(task["inputSchema"]["properties"]["run_at"]["description"].as_str().unwrap().contains("tonight"));
+        assert_eq!(task["inputSchema"]["properties"]["when_idle"]["type"], "boolean");
     }
 
     #[test]

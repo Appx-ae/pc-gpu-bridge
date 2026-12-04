@@ -6,14 +6,16 @@ use crate::state::AppState;
 use crate::util::{blocking, run, which};
 use bridge_core::claude_config as cc;
 use bridge_core::client::AgentClient;
-use bridge_core::config::{home_dir, BridgeConfig, SharedFolder};
+use bridge_core::config::{home_dir, BridgeConfig, ExtraPc, SharedFolder};
 use bridge_core::memory;
 use bridge_core::paths::PathMapper;
 use bridge_core::router::Target;
 use bridge_core::shim::{Capture, Engine};
-use bridge_core::{detect, secrets, syncthing};
+use bridge_core::{copywatch, detect, gpuwarn, secrets, syncthing, winnames};
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
 use tauri::State;
@@ -53,6 +55,10 @@ pub fn get_config() -> BridgeConfig {
 
 #[tauri::command]
 pub fn save_config(cfg: BridgeConfig) -> Result<(), String> {
+    // Extra PCs are changed only by their own commands, so a page holding an older copy of the
+    // settings can never drop one. (With one PC both lists are empty: nothing changes.)
+    let mut cfg = cfg;
+    cfg.extra_pcs = BridgeConfig::load().extra_pcs;
     cfg.save().map_err(|e| e.to_string())
 }
 
@@ -465,6 +471,232 @@ pub fn claim_device_once() {
     }
 }
 
+// ---------------------------------------------------------------- More than one PC
+
+/// Most extra PCs this Mac keeps (each one is asked about its queue before a job is sent).
+const MAX_EXTRA_PCS: usize = 4;
+
+fn extra_client(pc: &ExtraPc) -> AgentClient {
+    AgentClient::new(pc.base_url(), secrets::get_extra_token(&pc.id))
+}
+
+/// The PC a job came from: the main PC for `None`/"main", else that extra PC.
+fn client_for(cfg: &BridgeConfig, pc: Option<&str>) -> Result<AgentClient, String> {
+    match pc.filter(|p| !p.is_empty() && *p != "main") {
+        None => client(cfg).ok_or_else(|| "Not paired".to_string()),
+        Some(id) => cfg
+            .extra_pcs
+            .iter()
+            .find(|p| p.id == id)
+            .map(extra_client)
+            .ok_or_else(|| "That PC isn't paired any more.".to_string()),
+    }
+}
+
+/// Pair one more PC with the code shown on it. Its key gets its own file; the main PC is untouched.
+#[tauri::command]
+pub async fn add_extra_pc(host: String, code: String) -> Result<Value, String> {
+    blocking(move || {
+        let host = host.trim().trim_end_matches('.').to_string();
+        let code: String = code.chars().filter(|c| c.is_ascii_digit()).collect();
+        if host.is_empty() {
+            return Err("Type the PC's name or address.".into());
+        }
+        if code.len() != 6 {
+            return Err("The pairing code has 6 digits — please check it on the PC screen.".into());
+        }
+        let cfg = BridgeConfig::load();
+        if !cfg.is_paired() {
+            return Err("Pair your main PC first.".into());
+        }
+        if host.eq_ignore_ascii_case(&cfg.pc_host) {
+            return Err("That's already your main PC.".into());
+        }
+        let existing = cfg.extra_pcs.iter().find(|p| p.host.eq_ignore_ascii_case(&host)).map(|p| p.id.clone());
+        if existing.is_none() && cfg.extra_pcs.len() >= MAX_EXTRA_PCS {
+            return Err(format!("PC Bridge can use up to {} PCs. Remove one first.", MAX_EXTRA_PCS + 1));
+        }
+        let c = AgentClient::new(format!("http://{host}:8765"), None);
+        c.health().map_err(|e| {
+            format!(
+                "Can't reach PC Bridge on '{host}'. Is the PC on, with PC Bridge open and Tailscale connected? ({e})"
+            )
+        })?;
+        let id = existing.unwrap_or_else(|| crate::util::random_key(12));
+        // Its own device id on that PC: pairing with the main PC's id would replace the main
+        // pairing if this turned out to be the same PC under another address.
+        let device_id = format!("{}.{id}", ensure_device_id()?);
+        let r = c.pair(&code, &computer_name(), &device_id).map_err(|e| e.to_string())?;
+        let token = r["token"].as_str().ok_or("The PC didn't send a token")?;
+        let name = r["hostname"].as_str().unwrap_or("").to_string();
+        if !name.is_empty() && name.eq_ignore_ascii_case(&cfg.pc_hostname) {
+            // Same PC as the main one: take back the key it just gave out.
+            let _ = AgentClient::new(format!("http://{host}:8765"), Some(token.to_string()))
+                .post_json("/pair/forget", &json!({}));
+            return Err("That's your main PC under another address.".into());
+        }
+        secrets::set_extra_token(&id, token)?;
+        let pc = ExtraPc {
+            id: id.clone(),
+            name,
+            host,
+            mac_address: r["mac_address"].as_str().unwrap_or("").to_string(),
+            root: r["root"].as_str().unwrap_or(r"D:\PCBridge").to_string(),
+            ..Default::default()
+        };
+        let mut cfg = BridgeConfig::load();
+        match cfg.extra_pcs.iter_mut().find(|p| p.id == id) {
+            Some(old) => *old = pc.clone(),
+            None => cfg.extra_pcs.push(pc.clone()),
+        }
+        cfg.save().map_err(|e| e.to_string())?;
+        forget_extras_snapshot();
+        Ok(json!({"id": pc.id, "name": pc.label()}))
+    })
+    .await
+}
+
+/// Switch an extra PC on or off for new jobs (it stays paired).
+#[tauri::command]
+pub fn set_extra_pc_enabled(id: String, enabled: bool) -> Result<(), String> {
+    let mut cfg = BridgeConfig::load();
+    let pc = cfg.extra_pcs.iter_mut().find(|p| p.id == id).ok_or("That PC isn't paired any more.")?;
+    pc.enabled = enabled;
+    cfg.save().map_err(|e| e.to_string())?;
+    forget_extras_snapshot();
+    Ok(())
+}
+
+/// Only after the user confirmed: unpair one extra PC. Removes its settings and its key, nothing else.
+#[tauri::command]
+pub async fn remove_extra_pc(id: String) -> Result<(), String> {
+    blocking(move || {
+        let cfg = BridgeConfig::load();
+        let pc = cfg.extra_pcs.iter().find(|p| p.id == id).cloned().ok_or("That PC isn't paired any more.")?;
+        // Tell that PC first so this Mac's key stops working there (ignored if it's off).
+        let _ = extra_client(&pc).post_json("/pair/forget", &json!({}));
+        secrets::clear_extra_token(&pc.id);
+        let mut cfg = BridgeConfig::load();
+        cfg.extra_pcs.retain(|p| p.id != id);
+        cfg.save().map_err(|e| e.to_string())?;
+        forget_extras_snapshot();
+        Ok(())
+    })
+    .await
+}
+
+/// What the extra PCs last said: their chips and their job lists. Refreshed in the background at
+/// most every [`EXTRAS_EVERY`], only while a page asks, never on the Status page's own checks.
+struct ExtrasSnapshot {
+    at: std::time::Instant,
+    pcs: Vec<Value>,
+    jobs: Vec<Value>,
+}
+static EXTRAS: Mutex<Option<ExtrasSnapshot>> = Mutex::new(None);
+static EXTRAS_BUSY: AtomicBool = AtomicBool::new(false);
+const EXTRAS_EVERY: Duration = Duration::from_secs(8);
+/// Jobs kept per extra PC (newest first as the PC sends them).
+const EXTRA_JOBS_MAX: usize = 100;
+
+fn forget_extras_snapshot() {
+    *EXTRAS.lock().unwrap() = None;
+}
+
+/// One PC's chip: online, GPU load and queue. `gpu_pct` is null when unknown.
+fn pc_chip(id: &str, name: &str, main: bool, enabled: bool, c: &AgentClient) -> Value {
+    let st = if enabled || main { c.status().ok() } else { None };
+    let gpu_pct = st
+        .as_ref()
+        .and_then(|_| c.get_json("/gpu", 4).ok())
+        .and_then(|g| g["gpus"].as_array()?.iter().filter_map(|x| x["utilization"].as_f64()).reduce(f64::max));
+    json!({
+        "id": id, "name": name, "main": main, "enabled": enabled, "online": st.is_some(),
+        "gpu_pct": gpu_pct,
+        "queue_depth": st.as_ref().and_then(|s| s["queue_depth"].as_u64()),
+        "running": st.as_ref().and_then(|s| s["running"].as_array().map(|a| a.len())),
+    })
+}
+
+fn refresh_extras_if_old() {
+    let fresh = EXTRAS.lock().unwrap().as_ref().is_some_and(|s| s.at.elapsed() < EXTRAS_EVERY);
+    if fresh || EXTRAS_BUSY.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    std::thread::spawn(|| {
+        let cfg = BridgeConfig::load();
+        let main = client(&cfg);
+        let folders = &cfg.shared_folders;
+        let (pcs, jobs) = std::thread::scope(|s| {
+            let main_chip = main.as_ref().map(|c| {
+                let label = cfg.main_pc_label().to_string();
+                s.spawn(move || pc_chip("main", &label, true, true, c))
+            });
+            let extras: Vec<_> = cfg
+                .extra_pcs
+                .iter()
+                .map(|pc| {
+                    s.spawn(move || {
+                        let c = extra_client(pc);
+                        let chip = pc_chip(&pc.id, pc.label(), false, pc.enabled, &c);
+                        let mapper = PathMapper::new(folders.clone(), pc.root.clone());
+                        let jobs: Vec<Value> = if chip["online"] == true {
+                            c.jobs().ok().and_then(|j| j.as_array().cloned()).unwrap_or_default()
+                        } else {
+                            vec![]
+                        };
+                        let jobs: Vec<Value> = jobs
+                            .into_iter()
+                            .take(EXTRA_JOBS_MAX)
+                            .map(|mut j| {
+                                j["mac_outputs"] = json!(mac_outputs(&mapper, &j));
+                                j["pc_id"] = json!(pc.id);
+                                j["pc_name"] = json!(pc.label());
+                                j
+                            })
+                            .collect();
+                        (chip, jobs)
+                    })
+                })
+                .collect();
+            let mut pcs: Vec<Value> = main_chip.and_then(|h| h.join().ok()).into_iter().collect();
+            let mut jobs = vec![];
+            for h in extras {
+                if let Ok((chip, j)) = h.join() {
+                    pcs.push(chip);
+                    jobs.extend(j);
+                }
+            }
+            (pcs, jobs)
+        });
+        *EXTRAS.lock().unwrap() = Some(ExtrasSnapshot { at: std::time::Instant::now(), pcs, jobs });
+        EXTRAS_BUSY.store(false, Ordering::SeqCst);
+    });
+}
+
+/// Chips for every paired PC (main first), from the last background look. Empty with one PC.
+#[tauri::command]
+pub fn pcs_overview() -> Value {
+    let cfg = BridgeConfig::load();
+    if cfg.extra_pcs.is_empty() {
+        return json!([]);
+    }
+    refresh_extras_if_old();
+    json!(EXTRAS.lock().unwrap().as_ref().map(|s| s.pcs.clone()).unwrap_or_default())
+}
+
+fn mac_outputs(mapper: &PathMapper, j: &Value) -> Vec<String> {
+    j["outputs"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|o| o.as_str())
+                .filter_map(|o| mapper.rel_to_mac(o))
+                .map(|p| p.display().to_string())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 #[tauri::command]
 pub fn unpair() -> Result<(), String> {
     // Tell the PC first so this Mac's key stops working there (ignored if the PC is off).
@@ -479,7 +711,16 @@ pub fn unpair() -> Result<(), String> {
 
 // ---------------------------------------------------------------- Syncthing (shared folders)
 
+/// Held while starting or restarting this Mac's Syncthing, so the keep-alive loop and a Restart
+/// click never start a second copy.
+static SYNC_START: Mutex<()> = Mutex::new(());
+
 pub fn ensure_local_syncthing(state: &AppState, cfg: &mut BridgeConfig) -> Result<syncthing::Syncthing, String> {
+    let _one_at_a_time = SYNC_START.lock().unwrap_or_else(|e| e.into_inner());
+    start_local_syncthing(state, cfg)
+}
+
+fn start_local_syncthing(state: &AppState, cfg: &mut BridgeConfig) -> Result<syncthing::Syncthing, String> {
     if cfg.syncthing_api_key.is_empty() {
         cfg.syncthing_api_key = crate::util::random_key(32);
         cfg.save().map_err(|e| e.to_string())?;
@@ -552,6 +793,164 @@ pub fn apply_sharing(state: &AppState, cfg: &mut BridgeConfig) -> Result<Value, 
         }
         Ok(json!({"folders": list, "mac_device_id": mac_id, "pc_device_id": pc_id}))
     }
+}
+
+// ---------------------------------------------------------------- Copy service health
+
+/// Last health check of both computers' Syncthing (the copy service), made in the background.
+#[derive(Default)]
+struct SyncHealth {
+    mac: syncthing::HealthTracker,
+    /// None when the PC wasn't asked or couldn't be: unpaired, unreachable, or an older helper.
+    pc: Option<syncthing::HealthTracker>,
+}
+static SYNC_HEALTH: Mutex<Option<SyncHealth>> = Mutex::new(None);
+
+fn sync_health_json() -> Value {
+    let g = SYNC_HEALTH.lock().unwrap();
+    match g.as_ref() {
+        Some(h) => json!({"mac": h.mac.to_json(), "pc": h.pc.as_ref().map(|t| t.to_json())}),
+        None => json!({"mac": null, "pc": null}),
+    }
+}
+
+/// The PC helper's check of its own Syncthing. None: nothing to learn (helper older than this
+/// feature, PC unreachable, Syncthing not set up there).
+fn pc_sync_probe(cfg: &BridgeConfig) -> Option<syncthing::Probe> {
+    let c = client(cfg)?;
+    let timeout = syncthing::PROBE_TIMEOUT.as_secs() + 10;
+    c.get_json("/sync/health", timeout).ok().as_ref().and_then(syncthing::Probe::from_pc)
+}
+
+/// Runs for the life of the Mac app: once a minute, times a cheap call to this Mac's Syncthing and
+/// asks the PC helper to do the same for the PC's. Never part of the Status page's frequent checks.
+pub fn sync_health_loop() {
+    std::thread::sleep(Duration::from_secs(30));
+    loop {
+        let cfg = BridgeConfig::load();
+        let set_up = !cfg.shared_folders.is_empty() && !cfg.syncthing_api_key.is_empty();
+        let mac = set_up.then(|| {
+            syncthing::Syncthing::with_timeout(cfg.syncthing_api_key.clone(), syncthing::PROBE_TIMEOUT).ping()
+        });
+        let pc = if set_up { pc_sync_probe(&cfg) } else { None };
+        let mut g = SYNC_HEALTH.lock().unwrap();
+        let h = g.get_or_insert_with(Default::default);
+        match mac {
+            Some(p) => {
+                h.mac.observe(p);
+            }
+            None => h.mac = Default::default(),
+        }
+        match pc {
+            Some(p) => {
+                h.pc.get_or_insert_with(Default::default).observe(p);
+            }
+            None => h.pc = None,
+        }
+        drop(g);
+        std::thread::sleep(Duration::from_secs(60));
+    }
+}
+
+/// Is a Syncthing process listening on its address (maybe one this app run didn't start)?
+fn sync_port_open() -> bool {
+    syncthing::API_ADDR
+        .parse()
+        .map(|a| std::net::TcpStream::connect_timeout(&a, Duration::from_millis(500)).is_ok())
+        .unwrap_or(false)
+}
+
+/// Stop this Mac's Syncthing: ask it to quit, give it 10 s, then stop it. Also stops a copy left
+/// running by an earlier run of the app that still holds PC Bridge's private address.
+fn stop_local_syncthing(state: &AppState, cfg: &BridgeConfig) {
+    let _ = syncthing::Syncthing::with_timeout(cfg.syncthing_api_key.clone(), Duration::from_secs(5)).shutdown();
+    let wait_until_gone = |gone: &mut dyn FnMut() -> bool| {
+        for _ in 0..20 {
+            if gone() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        false
+    };
+    if let Some(mut child) = state.procs.lock().unwrap().syncthing.take() {
+        if !wait_until_gone(&mut || matches!(child.try_wait(), Ok(Some(_)))) {
+            let _ = child.kill();
+        }
+        let _ = child.wait();
+    }
+    if wait_until_gone(&mut || !sync_port_open()) {
+        return;
+    }
+    let port = syncthing::API_ADDR.rsplit(':').next().unwrap_or("8385");
+    let pids = run("/usr/sbin/lsof", &["-nP", "-t", &format!("-iTCP:{port}"), "-sTCP:LISTEN"]).stdout;
+    for pid in pids.lines().map(str::trim).filter(|p| p.parse::<u32>().is_ok()) {
+        // Only ever a Syncthing: never stop another program that happens to use the port.
+        if run("/bin/ps", &["-p", pid, "-o", "comm="]).stdout.to_lowercase().contains("syncthing") {
+            let _ = run("/bin/kill", &[pid]);
+        }
+    }
+    wait_until_gone(&mut || !sync_port_open());
+}
+
+/// "Restart it" on the copy service notice: stop this Mac's Syncthing cleanly, then start it again
+/// the usual way. Only ever on a click.
+#[tauri::command]
+pub async fn restart_mac_sync(state: State<'_, AppState>) -> Result<(), String> {
+    let state = state.inner().clone();
+    blocking(move || {
+        let mut cfg = BridgeConfig::load();
+        if cfg.syncthing_api_key.is_empty() {
+            return Err("Folder copying isn't set up on this Mac yet.".into());
+        }
+        {
+            let _one_at_a_time = SYNC_START.lock().unwrap_or_else(|e| e.into_inner());
+            stop_local_syncthing(&state, &cfg);
+            start_local_syncthing(&state, &mut cfg)?;
+        }
+        // Check it at once (outside the lock: Status reads it), so the notice goes away now.
+        let probe = syncthing::Syncthing::with_timeout(cfg.syncthing_api_key.clone(), syncthing::PROBE_TIMEOUT).ping();
+        if let Some(h) = SYNC_HEALTH.lock().unwrap().as_mut() {
+            h.mac = Default::default();
+            h.mac.observe(probe);
+        }
+        Ok(())
+    })
+    .await
+}
+
+/// "Restart it on the PC": the PC helper restarts the PC's Syncthing.
+#[tauri::command]
+pub async fn restart_pc_sync() -> Result<String, String> {
+    blocking(|| {
+        let cfg = BridgeConfig::load();
+        let c = client(&cfg).ok_or("Pair with the PC first")?;
+        let r = c.post_json("/sync/restart", &json!({})).map_err(|e| match e {
+            bridge_core::client::ClientError::Refused(_) => {
+                "The PC's helper is too old to do this. It updates itself; meanwhile, restart PC Bridge on the PC."
+                    .to_string()
+            }
+            e => e.to_string(),
+        })?;
+        // Check again from scratch on the next round instead of showing the old state.
+        if let Some(h) = SYNC_HEALTH.lock().unwrap().as_mut() {
+            h.pc = None;
+        }
+        Ok(r["message"].as_str().unwrap_or("Restarting the copy service on the PC.").to_string())
+    })
+    .await
+}
+
+/// Time the PC saved over the last 7 days, counted only where the Mac's time is known from real
+/// Mac runs of the same kind of job (see bridge_core::router::time_saved).
+#[tauri::command]
+pub async fn time_saved() -> Result<Value, String> {
+    blocking(|| {
+        const WEEK: u64 = 7 * 24 * 3600;
+        let h = bridge_core::router::History::open(&home_dir().join("history.sqlite")).map_err(|e| e.to_string())?;
+        Ok(json!(h.time_saved(unix_now().saturating_sub(WEEK) as i64)))
+    })
+    .await
 }
 
 // ---------------------------------------------------------------- Claude connection
@@ -864,31 +1263,150 @@ pub async fn status_snapshot() -> Result<Value, String> {
             "mac_name": computer_name(),
             "mac_chip": mac_chip(),
             "pc_hostname": cfg.pc_hostname,
+            // How many extra PCs are paired (a count from the settings file, no network).
+            "extra_pcs": cfg.extra_pcs.len(),
             "mac_memory": mac,
             "pc": pc_status,
             "gpu": gpu,
             "shared_folders": cfg.shared_folders,
             "sync": sync,
+            // From the background check (once a minute), never measured here.
+            "sync_health": sync_health_json(),
+            // From the menu bar's own polling, never measured here.
+            "gpu_warnings": gpu_warnings_now(&cfg),
         }))
     })
     .await
 }
 
-/// How far each shared folder's copy to the PC is (null when this Mac's Syncthing isn't running).
+/// How far each shared folder's copy to the PC is (null when this Mac's Syncthing isn't running),
+/// and whether it has stopped moving. Only reads what the background watch already found.
 fn sync_progress(cfg: &BridgeConfig) -> Value {
     if cfg.syncthing_api_key.is_empty() {
         return json!([]);
     }
     let st = syncthing::Syncthing::new(cfg.syncthing_api_key.clone());
-    json!(cfg
-        .shared_folders
-        .iter()
-        .map(|f| match st.pc_progress(&f.name) {
-            Some((pct, bytes, files)) =>
-                json!({"name": f.name, "percent": pct, "need_bytes": bytes, "need_files": files}),
+    let now = unix_now();
+    let progress: Vec<_> = cfg.shared_folders.iter().map(|f| (f, st.pc_progress(&f.name))).collect();
+    let mut track = COPY_TRACK.lock().unwrap();
+    let track = track.get_or_insert_with(Default::default);
+    track.retain(&cfg.shared_folders.iter().map(|f| f.name.as_str()).collect::<Vec<_>>());
+    let names = BAD_NAMES.lock().unwrap().as_ref().map(|(_, l)| l.clone()).unwrap_or_default();
+    let details = STUCK_DETAIL.lock().unwrap();
+    json!(progress
+        .into_iter()
+        .map(|(f, p)| match p {
+            Some((pct, bytes, files)) => {
+                let since = track.observe(&f.name, bytes, files, now);
+                let detail = since.and_then(|_| details.as_ref()?.get(&f.name).cloned());
+                json!({
+                    "name": f.name, "percent": pct, "need_bytes": bytes, "need_files": files,
+                    "stuck": since.is_some(), "stuck_since": since,
+                    "bad_names": names.iter().filter(|n| n.folder == f.name).count(),
+                    "pc_connected": detail.as_ref().and_then(|d| d.1),
+                    "waiting_on": detail.map(|d| d.2).unwrap_or_default(),
+                })
+            }
             None => json!({"name": f.name, "percent": null}),
         })
         .collect::<Vec<_>>())
+}
+
+fn unix_now() -> u64 {
+    SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+// ---------------------------------------------------------------- Folder copy watch
+
+/// Last look for names Windows refuses in the shared folders: (when, what was found).
+static BAD_NAMES: Mutex<Option<(SystemTime, Vec<winnames::BadName>)>> = Mutex::new(None);
+static SCANNING: AtomicBool = AtomicBool::new(false);
+/// Walking big folders reads every name (hundreds of thousands of files), so once an hour at most.
+const NAME_SCAN_EVERY: Duration = Duration::from_secs(60 * 60);
+static COPY_TRACK: Mutex<Option<copywatch::Tracker>> = Mutex::new(None);
+/// For stuck folders, looked up in the background: folder → (when, PC connected?, a few files waiting).
+type StuckDetail = (SystemTime, Option<bool>, Vec<String>);
+static STUCK_DETAIL: Mutex<Option<HashMap<String, StuckDetail>>> = Mutex::new(None);
+
+/// Look for refused names again in the background if the last look is old (never waits for it).
+fn refresh_bad_names() {
+    let fresh =
+        BAD_NAMES.lock().unwrap().as_ref().is_some_and(|(at, _)| at.elapsed().unwrap_or_default() < NAME_SCAN_EVERY);
+    if fresh || SCANNING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    std::thread::spawn(|| {
+        let cfg = BridgeConfig::load();
+        let roots: Vec<_> = cfg.shared_folders.iter().map(|f| (f.name.clone(), PathBuf::from(&f.mac_path))).collect();
+        let found = winnames::scan(&roots, winnames::MAX_HITS);
+        *BAD_NAMES.lock().unwrap() = Some((SystemTime::now(), found));
+        SCANNING.store(false, Ordering::SeqCst);
+    });
+}
+
+/// Names in the shared folders that Windows refuses, so they never reach the PC (last look).
+#[tauri::command]
+pub fn bad_names() -> Vec<winnames::BadName> {
+    refresh_bad_names();
+    let shared: Vec<String> = BridgeConfig::load().shared_folders.into_iter().map(|f| f.name).collect();
+    let list = BAD_NAMES.lock().unwrap().as_ref().map(|(_, l)| l.clone()).unwrap_or_default();
+    list.into_iter().filter(|n| shared.contains(&n.folder)).collect()
+}
+
+/// Rename one refused name to its suggested name. Only when the user clicks Rename.
+#[tauri::command]
+pub async fn rename_bad_name(folder: String, path: String) -> Result<String, String> {
+    blocking(move || {
+        let cfg = BridgeConfig::load();
+        let f = cfg.shared_folders.iter().find(|f| f.name == folder).ok_or("That folder isn't shared any more.")?;
+        let new_path = winnames::rename_to_suggested(Path::new(&f.mac_path), &path)?;
+        // Drop it (and anything listed inside it) from the last look, so the notice updates now.
+        if let Some((_, list)) = BAD_NAMES.lock().unwrap().as_mut() {
+            let inside = format!("{path}/");
+            list.retain(|n| n.folder != folder || (n.path != path && !n.path.starts_with(&inside)));
+        }
+        Ok(new_path)
+    })
+    .await
+}
+
+/// Runs for the life of the Mac app: keeps the refused-names list fresh, keeps watching copy
+/// progress while the window is closed, and looks up why a stuck folder is stuck. All of the slow
+/// work happens here, never in the Status page's frequent checks.
+pub fn copy_watch_loop() {
+    std::thread::sleep(Duration::from_secs(20));
+    loop {
+        let cfg = BridgeConfig::load();
+        if !cfg.shared_folders.is_empty() {
+            refresh_bad_names();
+        }
+        if !cfg.shared_folders.is_empty() && !cfg.syncthing_api_key.is_empty() {
+            let _ = sync_progress(&cfg);
+            let now = unix_now();
+            let stuck: Vec<String> = {
+                let t = COPY_TRACK.lock().unwrap();
+                cfg.shared_folders
+                    .iter()
+                    .filter(|f| t.as_ref().is_some_and(|t| t.stuck_since(&f.name, now).is_some()))
+                    .map(|f| f.name.clone())
+                    .collect()
+            };
+            // Short timeouts: these answers are a hint, and can be slow on big folders.
+            let st = syncthing::Syncthing::with_timeout(cfg.syncthing_api_key.clone(), Duration::from_secs(5));
+            for name in &stuck {
+                let old = STUCK_DETAIL.lock().unwrap().as_ref().and_then(|d| d.get(name).map(|x| x.0));
+                if old.is_some_and(|at| at.elapsed().unwrap_or_default() < Duration::from_secs(5 * 60)) {
+                    continue;
+                }
+                let detail = (SystemTime::now(), st.pc_connected(name), st.pc_waiting_on(name, 3).unwrap_or_default());
+                STUCK_DETAIL.lock().unwrap().get_or_insert_with(HashMap::new).insert(name.clone(), detail);
+            }
+            if let Some(d) = STUCK_DETAIL.lock().unwrap().as_mut() {
+                d.retain(|k, _| stuck.contains(k));
+            }
+        }
+        std::thread::sleep(Duration::from_secs(60));
+    }
 }
 
 #[tauri::command]
@@ -897,26 +1415,27 @@ pub async fn jobs_list() -> Result<Value, String> {
         let cfg = BridgeConfig::load();
         let mapper = PathMapper::new(cfg.shared_folders.clone(), cfg.pc_root.clone());
         let pc_jobs = client(&cfg).and_then(|c| c.jobs().ok()).unwrap_or(json!([]));
-        let jobs: Vec<Value> = pc_jobs
+        let several = !cfg.extra_pcs.is_empty();
+        let mut jobs: Vec<Value> = pc_jobs
             .as_array()
             .cloned()
             .unwrap_or_default()
             .into_iter()
             .map(|mut j| {
-                let outs: Vec<String> = j["outputs"]
-                    .as_array()
-                    .map(|a| {
-                        a.iter()
-                            .filter_map(|o| o.as_str())
-                            .filter_map(|o| mapper.rel_to_mac(o))
-                            .map(|p| p.display().to_string())
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                j["mac_outputs"] = json!(outs);
+                j["mac_outputs"] = json!(mac_outputs(&mapper, &j));
+                if several {
+                    j["pc_name"] = json!(cfg.main_pc_label());
+                }
                 j
             })
             .collect();
+        // Other PCs' jobs come from the background look, so this frequent check asks only the main PC.
+        if several {
+            refresh_extras_if_old();
+            if let Some(s) = EXTRAS.lock().unwrap().as_ref() {
+                jobs.extend(s.jobs.iter().cloned());
+            }
+        }
         let history = bridge_core::router::History::open(&home_dir().join("history.sqlite"))
             .map(|h| h.recent(100))
             .unwrap_or_default();
@@ -926,10 +1445,38 @@ pub async fn jobs_list() -> Result<Value, String> {
 }
 
 #[tauri::command]
-pub async fn cancel_job(id: String) -> Result<(), String> {
+pub async fn cancel_job(id: String, pc: Option<String>) -> Result<(), String> {
     blocking(move || {
         let cfg = BridgeConfig::load();
-        client(&cfg).ok_or("Not paired")?.cancel(&id).map_err(|e| e.to_string())
+        client_for(&cfg, pc.as_deref())?.cancel(&id).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+/// Run a job that hasn't started later ("tonight" = 01:00 on the PC's clock, "away" = once the PC
+/// has been left alone for a while), or run it as normal again ("now"). Returns the job's summary.
+#[tauri::command]
+pub async fn schedule_job(id: String, when: String, pc: Option<String>) -> Result<Value, String> {
+    blocking(move || {
+        let body = match when.as_str() {
+            "tonight" => json!({"at_local": "01:00"}),
+            "away" => json!({"when_idle_mins": bridge_core::mcp::WHEN_IDLE_MINS}),
+            "now" => json!({"clear": true}),
+            _ => return Err("Unknown choice".into()),
+        };
+        let cfg = BridgeConfig::load();
+        client_for(&cfg, pc.as_deref())?.schedule(&id, &body).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+/// Only on a click (after the user confirmed): delete PC Bridge's own files on the PC older than
+/// `days` days. Never the shared folders. Returns what the PC freed.
+#[tauri::command]
+pub async fn pc_cleanup(days: u32) -> Result<Value, String> {
+    blocking(move || {
+        let cfg = BridgeConfig::load();
+        client(&cfg).ok_or("Not paired")?.cleanup(days.max(1)).map_err(|e| e.to_string())
     })
     .await
 }
@@ -942,9 +1489,103 @@ pub async fn wake_pc() -> Result<String, String> {
             return Err("The PC's network address for waking isn't known yet".into());
         }
         bridge_core::wol::wake(&cfg.pc_mac_address).map_err(|e| e.to_string())?;
+        if let Some(c) = client(&cfg) {
+            std::thread::spawn(move || confirm_wake(&c));
+        }
         Ok("Wake signal sent — the PC usually needs 15–40 seconds.".into())
     })
     .await
+}
+
+/// After "Wake PC": if the PC wasn't answering when the signal went out and answers within 90 s,
+/// Wake-on-LAN works; tell the PC (it only sleeps when idle once it knows it can be woken).
+fn confirm_wake(c: &AgentClient) {
+    if c.health().is_ok() {
+        return; // it was awake already: proves nothing
+    }
+    let start = std::time::Instant::now();
+    while start.elapsed() < Duration::from_secs(90) {
+        std::thread::sleep(Duration::from_secs(3));
+        if c.health().is_ok() {
+            c.report_woken();
+            return;
+        }
+    }
+}
+
+// ---------------------------------------------------------------- AI models on the PC
+
+/// The PC's AI models (Ollama and ComfyUI). `{"supported": false}` for helpers that can't list them.
+#[tauri::command]
+pub async fn pc_models(refresh: bool) -> Result<Value, String> {
+    blocking(move || {
+        let cfg = BridgeConfig::load();
+        let c = client(&cfg).ok_or("Not paired")?;
+        match c.models(refresh).map_err(|e| e.to_string())? {
+            Some(mut v) => {
+                v["supported"] = json!(true);
+                Ok(v)
+            }
+            None => Ok(json!({"supported": false})),
+        }
+    })
+    .await
+}
+
+/// Start downloading an Ollama model on the PC; it runs as a job (see Live).
+#[tauri::command]
+pub async fn pc_model_pull(name: String) -> Result<Value, String> {
+    blocking(move || {
+        let cfg = BridgeConfig::load();
+        client(&cfg).ok_or("Not paired")?.pull_model(name.trim()).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+/// Only after the user confirmed: delete one Ollama model or one ComfyUI model file on the PC.
+#[tauri::command]
+pub async fn pc_model_delete(kind: String, name: String) -> Result<Value, String> {
+    blocking(move || {
+        let cfg = BridgeConfig::load();
+        client(&cfg).ok_or("Not paired")?.delete_model(&kind, &name).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+// ---------------------------------------------------------------- GPU warnings
+
+static GPU_WATCH: Mutex<Option<gpuwarn::Watch>> = Mutex::new(None);
+
+fn gpu_thresholds(cfg: &BridgeConfig) -> gpuwarn::Thresholds {
+    let temp = if cfg.gpu_warn_temp_c > 0.0 { cfg.gpu_warn_temp_c } else { 85.0 };
+    gpuwarn::Thresholds { temp_c: temp, ..Default::default() }
+}
+
+/// Fed by the menu bar's status polling (every 5 s): warns once when the PC's graphics card stays
+/// too hot or nearly out of memory during a job. No polling of its own.
+pub fn observe_gpu(cfg: &BridgeConfig, status: Option<&Value>, gpu: Option<&Value>) {
+    let mut g = GPU_WATCH.lock().unwrap();
+    if !cfg.gpu_warnings {
+        *g = None;
+        return;
+    }
+    let alerts = g.get_or_insert_with(Default::default).observe(
+        unix_now(),
+        &gpuwarn::Sample::from_pc(status, gpu),
+        &gpu_thresholds(cfg),
+    );
+    drop(g);
+    for a in alerts {
+        bridge_core::notify::send(&a.title, &a.body);
+    }
+}
+
+fn gpu_warnings_now(cfg: &BridgeConfig) -> Value {
+    if !cfg.gpu_warnings {
+        return json!([]);
+    }
+    let g = GPU_WATCH.lock().unwrap();
+    json!(g.as_ref().map(|w| w.active(unix_now(), &gpu_thresholds(cfg))).unwrap_or_default())
 }
 
 // ---------------------------------------------------------------- Diagnostics
@@ -1095,4 +1736,50 @@ mod tests {
             InstallFix::Nothing
         );
     }
+}
+
+// ---------------------------------------------------------------- Finder Quick Actions
+
+/// Whether "Encode / Upscale / Transcribe on PC" are in Finder's Quick Actions.
+#[tauri::command]
+pub fn finder_actions_status() -> Value {
+    json!({ "installed": bridge_core::finder::installed(&bridge_core::finder::services_dir()) })
+}
+
+/// Only on a click in Settings: write the three Quick Actions, pointing at this app's binary.
+#[tauri::command]
+pub async fn finder_actions_install() -> Result<String, String> {
+    blocking(|| {
+        let exe = std::env::current_exe().map_err(|e| format!("couldn't find PC Bridge's own program ({e})"))?;
+        bridge_core::finder::install(&bridge_core::finder::services_dir(), &exe)?;
+        Ok("Added. Right-click a file in Finder → Quick Actions to use them.".into())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn finder_actions_remove() -> Result<String, String> {
+    blocking(|| {
+        let removed = bridge_core::finder::uninstall(&bridge_core::finder::services_dir())?;
+        Ok(if removed.is_empty() { "They weren't in Finder.".into() } else { "Removed from Finder.".into() })
+    })
+    .await
+}
+
+// ---------------------------------------------------------------- Job previews
+
+/// A small preview of a finished job's image or video, as a data URL, or `null`. Only files inside
+/// the shared folders are read (job outputs live there), so the page can't ask for any file.
+#[tauri::command]
+pub async fn job_thumbnail(path: String) -> Result<Option<String>, String> {
+    blocking(move || {
+        let cfg = BridgeConfig::load();
+        let mapper = PathMapper::new(cfg.shared_folders.clone(), cfg.pc_root.clone());
+        let p = bridge_core::paths::normalize(Path::new(&path));
+        if !p.is_absolute() || mapper.mac_to_rel(&p).is_none() {
+            return Ok(None);
+        }
+        Ok(bridge_core::thumbs::thumbnail(&p, &bridge_core::thumbs::cache_dir()))
+    })
+    .await
 }

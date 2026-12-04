@@ -174,6 +174,8 @@ pub struct JobRecord<'a> {
     pub folder: Option<&'a str>,
     /// Why it ran where it did, in plain words ("Video encode runs on the GPU").
     pub reason: &'a str,
+    /// Which PC ran it; set only when more than one PC is paired.
+    pub pc_name: Option<&'a str>,
 }
 
 impl<'a> JobRecord<'a> {
@@ -204,6 +206,7 @@ impl<'a> JobRecord<'a> {
             pc_job_id: None,
             folder: None,
             reason: "",
+            pc_name: None,
         }
     }
 }
@@ -240,6 +243,12 @@ impl History {
             let _ = std::fs::create_dir_all(d);
         }
         Self::init(Connection::open(path)?)
+    }
+
+    /// A second connection to the same history file (None for an in-memory one).
+    pub fn reopen(&self) -> Option<Self> {
+        let p = self.conn.path().filter(|p| !p.is_empty())?;
+        Self::open(Path::new(p)).ok()
     }
 
     pub fn in_memory() -> rusqlite::Result<Self> {
@@ -279,6 +288,7 @@ impl History {
             // Existing rows get 1: their PC times are round trips, not compute time.
             ("schema_ver", "INTEGER NOT NULL DEFAULT 1"),
             ("reason", "TEXT"),
+            ("pc_name", "TEXT"),
         ];
         for (col, ty) in ADDED {
             if existing.iter().any(|c| c == col) {
@@ -299,8 +309,9 @@ impl History {
         let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
         self.conn.execute(
             "INSERT INTO jobs (ts, tool, kind, target, input_bytes, seconds, exit_code, name, pc_job_id, folder,
-                               signature, compute_secs, queue_secs, transfer_secs, cached, approx, schema_ver, reason)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+                               signature, compute_secs, queue_secs, transfer_secs, cached, approx, schema_ver, reason,
+                               pc_name)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
             params![
                 ts,
                 r.tool,
@@ -319,7 +330,8 @@ impl History {
                 r.cached,
                 r.approx,
                 SCHEMA_VER,
-                (!r.reason.is_empty()).then_some(r.reason)
+                (!r.reason.is_empty()).then_some(r.reason),
+                r.pc_name
             ],
         )?;
         Ok(())
@@ -416,10 +428,40 @@ impl History {
         Some(rows.filter_map(Result::ok).collect())
     }
 
+    /// Mac compute seconds per MB for this exact kind of job, from at least 3 real Mac runs of the
+    /// same signature. Never a default or a tool-wide rate: those are guesses for this purpose.
+    pub fn mac_rate_measured(&self, tool: &str, signature: &str) -> Option<f64> {
+        self.median_rate(tool, Some(signature), Target::Mac, None)
+    }
+
+    /// Time the PC saved on jobs that finished there since `since_ts` (unix seconds). See [`time_saved`].
+    pub fn time_saved(&self, since_ts: i64) -> TimeSaved {
+        let Ok(mut stmt) = self.conn.prepare(
+            "SELECT tool, COALESCE(signature, tool), input_bytes, seconds + COALESCE(transfer_secs, 0)
+             FROM jobs WHERE target='pc' AND exit_code=0 AND cached=0 AND ts>=?1",
+        ) else {
+            return TimeSaved::default();
+        };
+        let rows: Vec<(String, String, i64, f64)> = stmt
+            .query_map(params![since_ts], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+            .map(|rows| rows.filter_map(Result::ok).collect())
+            .unwrap_or_default();
+        let mut rates: std::collections::HashMap<(String, String), Option<f64>> = Default::default();
+        let runs = rows.iter().map(|(tool, sig, bytes, total)| PcRun {
+            tool,
+            signature: sig,
+            input_bytes: (*bytes).max(0) as u64,
+            total_secs: *total,
+        });
+        time_saved(runs, |tool, sig| {
+            *rates.entry((tool.to_string(), sig.to_string())).or_insert_with(|| self.mac_rate_measured(tool, sig))
+        })
+    }
+
     pub fn recent(&self, limit: u32) -> Vec<serde_json::Value> {
         let Ok(mut stmt) = self.conn.prepare(
             "SELECT ts, tool, kind, target, input_bytes, seconds, exit_code, name, pc_job_id, folder,
-                    signature, compute_secs, queue_secs, transfer_secs, cached, approx, reason
+                    signature, compute_secs, queue_secs, transfer_secs, cached, approx, reason, pc_name
              FROM jobs ORDER BY ts DESC, id DESC LIMIT ?1",
         ) else {
             return vec![];
@@ -434,11 +476,83 @@ impl History {
                 "compute_secs": r.get::<_, Option<f64>>(11)?, "queue_secs": r.get::<_, Option<f64>>(12)?,
                 "transfer_secs": r.get::<_, Option<f64>>(13)?, "cached": r.get::<_, bool>(14)?,
                 "approx": r.get::<_, bool>(15)?, "reason": r.get::<_, Option<String>>(16)?,
+                "pc_name": r.get::<_, Option<String>>(17)?,
             }))
         })
         .map(|rows| rows.filter_map(Result::ok).collect())
         .unwrap_or_default()
     }
+}
+
+/// A successful PC job, as [`time_saved`] needs it.
+#[derive(Debug, Clone)]
+pub struct PcRun<'a> {
+    pub tool: &'a str,
+    pub signature: &'a str,
+    pub input_bytes: u64,
+    /// Everything the job cost as seen from the Mac: run, queue, sending inputs, outputs back.
+    /// From the history it is `seconds + transfer_secs`, which counts the wait for outputs twice,
+    /// so it can only make the saving look smaller, never bigger.
+    pub total_secs: f64,
+}
+
+/// How much waiting the PC saved, counted only where the Mac's time is known from real Mac runs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
+pub struct TimeSaved {
+    pub saved_secs: f64,
+    /// PC jobs with a measured Mac time (including ones where the PC wasn't quicker: they add 0).
+    pub jobs: u32,
+    /// PC jobs left out because the Mac has never run that kind of job enough times to know.
+    pub no_estimate: u32,
+}
+
+/// Per job: max(0, Mac time − actual time via the PC), where Mac time = `mac_rate(tool, signature)`
+/// (seconds per billed MB) × input size. Jobs without a rate are counted in `no_estimate` only.
+/// No minimum job time, swap penalty or other guess is added to the Mac side.
+pub fn time_saved<'a>(
+    runs: impl IntoIterator<Item = PcRun<'a>>,
+    mut mac_rate: impl FnMut(&str, &str) -> Option<f64>,
+) -> TimeSaved {
+    let mut out = TimeSaved::default();
+    for r in runs {
+        match mac_rate(r.tool, r.signature).filter(|x| x.is_finite() && *x >= 0.0) {
+            Some(rate) => {
+                out.jobs += 1;
+                out.saved_secs += (rate * billed_mb(r.input_bytes) - r.total_secs.max(0.0)).max(0.0);
+            }
+            None => out.no_estimate += 1,
+        }
+    }
+    out
+}
+
+/// One paired PC as the multi-PC choice sees it. Index 0 of the list is always the main PC.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PcCandidate {
+    pub reachable: bool,
+    pub queue_depth: u32,
+    /// The PC's own estimate of the wait for a free GPU slot, when it reports one.
+    pub queue_secs: Option<f64>,
+    /// Free graphics memory on its emptiest GPU, when known.
+    pub free_vram_mb: Option<f64>,
+}
+
+/// A GPU job isn't sent to a PC whose graphics card has less free memory than this, when another
+/// PC has more (or doesn't say).
+pub const MIN_FREE_VRAM_MB: f64 = 2048.0;
+
+/// Which PC gets a job when several are paired: among the reachable ones (for GPU jobs, those with
+/// enough free graphics memory, if any have it), the one with the shortest wait. A tie goes to the
+/// lowest index, so the main PC wins whenever it is as free as the others.
+/// None when no PC is reachable. With one PC this is always that PC (if reachable).
+pub fn pick_pc(pcs: &[PcCandidate], gpu_job: bool) -> Option<usize> {
+    let up: Vec<usize> = (0..pcs.len()).filter(|&i| pcs[i].reachable).collect();
+    let roomy: Vec<usize> =
+        up.iter().copied().filter(|&i| !gpu_job || pcs[i].free_vram_mb.is_none_or(|f| f >= MIN_FREE_VRAM_MB)).collect();
+    let pool = if roomy.is_empty() { up } else { roomy };
+    let wait = |p: &PcCandidate| p.queue_secs.unwrap_or(p.queue_depth as f64 * AVG_JOB_SECS).max(0.0);
+    // Strictly shorter only, so an equal wait keeps the earlier (main) PC.
+    pool.into_iter().reduce(|best, i| if wait(&pcs[i]) < wait(&pcs[best]) { i } else { best })
 }
 
 fn gb(b: u64) -> f64 {
@@ -762,7 +876,7 @@ mod tests {
         assert_eq!(h.recent(1)[0]["reason"], "Video encode runs on the GPU");
         assert_eq!(h.recent(100)[7]["compute_secs"], serde_json::Value::Null);
         let cols: i64 = h.conn.query_row("SELECT COUNT(*) FROM pragma_table_info('jobs')", [], |r| r.get(0)).unwrap();
-        assert_eq!(cols, 19);
+        assert_eq!(cols, 20);
     }
 
     fn py(sig: &str, target: Target, kb: u64, compute: f64) -> JobRecord<'_> {
@@ -859,6 +973,48 @@ mod tests {
     }
 
     #[test]
+    fn time_saved_counts_only_jobs_with_a_measured_mac_time() {
+        let pc = |sig: &'static str, mb: u64, total: f64| PcRun {
+            tool: "ffmpeg",
+            signature: sig,
+            input_bytes: mb << 20,
+            total_secs: total,
+        };
+        let rate = |_: &str, sig: &str| (sig == "ffmpeg:libx264").then_some(2.0);
+        let t = time_saved(
+            [pc("ffmpeg:libx264", 100, 50.0), pc("ffmpeg:libx264", 10, 30.0), pc("ffmpeg:hevc", 100, 1.0)],
+            rate,
+        );
+        // 200 − 50 = 150 saved; 20 − 30 is a loss, counted as 0 (the job still counts); hevc unknown.
+        assert_eq!(t, TimeSaved { saved_secs: 150.0, jobs: 2, no_estimate: 1 });
+        assert_eq!(time_saved([], rate), TimeSaved::default());
+        // A broken rate is no estimate, never a number.
+        assert_eq!(time_saved([pc("x", 1, 1.0)], |_, _| Some(f64::NAN)).no_estimate, 1);
+    }
+
+    #[test]
+    fn time_saved_from_history_uses_real_mac_runs_and_skips_failed_and_cached() {
+        let h = History::in_memory().unwrap();
+        let rec =
+            |target, compute: f64| JobRecord { signature: "ffmpeg:libx264", ..run("ffmpeg", target, 100, compute) };
+        // Two Mac runs are not enough to know the Mac's time.
+        for _ in 0..2 {
+            h.record(&rec(Target::Mac, 400.0)).unwrap();
+        }
+        h.record(&JobRecord { transfer_secs: 20.0, ..rec(Target::Pc, 80.0) }).unwrap();
+        assert_eq!(h.time_saved(0), TimeSaved { saved_secs: 0.0, jobs: 0, no_estimate: 1 });
+        h.record(&rec(Target::Mac, 400.0)).unwrap();
+        // 400 s on the Mac vs 80 s + 20 s of transfer via the PC.
+        assert_eq!(h.time_saved(0), TimeSaved { saved_secs: 300.0, jobs: 1, no_estimate: 0 });
+        h.record(&JobRecord { exit_code: 1, ..rec(Target::Pc, 10.0) }).unwrap();
+        h.record(&JobRecord { cached: true, ..rec(Target::Pc, 0.1) }).unwrap();
+        // A tool-wide Mac rate from other jobs is not an estimate for this one.
+        h.record(&JobRecord { signature: "ffmpeg:hevc", ..run("ffmpeg", Target::Pc, 100, 10.0) }).unwrap();
+        assert_eq!(h.time_saved(0), TimeSaved { saved_secs: 300.0, jobs: 1, no_estimate: 1 });
+        assert_eq!(h.time_saved(i64::MAX), TimeSaved::default(), "only jobs since the given time");
+    }
+
+    #[test]
     fn signatures() {
         let sig = |tool: &str, a: &[&str]| job_signature(tool, &s(a));
         assert_eq!(sig("python3", &["-u", "scripts/Train.py", "--epochs", "3"]), "python3:train.py");
@@ -877,5 +1033,71 @@ mod tests {
         assert_eq!(sig("pnpm", &["test"]), "pnpm:test");
         assert_eq!(sig("ollama", &["run", "llama3", "hi"]), "ollama:llama3");
         assert_eq!(sig("Docker", &["build", "."]), "docker");
+    }
+
+    fn pc(queue_depth: u32, queue_secs: Option<f64>, vram: Option<f64>) -> PcCandidate {
+        PcCandidate { reachable: true, queue_depth, queue_secs, free_vram_mb: vram }
+    }
+
+    #[test]
+    fn one_pc_is_always_that_pc_and_decide_is_untouched() {
+        // Whatever its queue or memory, a single reachable PC is the pick, so the Mac-or-PC choice
+        // below is exactly today's.
+        for gpu in [false, true] {
+            assert_eq!(pick_pc(&[pc(0, None, None)], gpu), Some(0));
+            assert_eq!(pick_pc(&[pc(9, Some(3600.0), Some(10.0))], gpu), Some(0));
+            assert_eq!(pick_pc(&[PcCandidate::default()], gpu), None);
+        }
+        assert_eq!(pick_pc(&[], true), None);
+        let cases = [
+            input(JobKind::Gpu, GB, 2 * GB, 8 * GB, Pressure::Normal),
+            input(JobKind::Light, 0, GB, 8 * GB, Pressure::Normal),
+            input(JobKind::RamHeavy, 12 * GB, GB, 4 * GB, Pressure::Normal),
+            input(JobKind::Gpu, GB, 500 << 20, 8 * GB, Pressure::Critical),
+            input(JobKind::Gpu, GB, 1 << 20, 8 * GB, Pressure::Normal),
+        ];
+        let want = [Target::Pc, Target::Mac, Target::Pc, Target::Pc, Target::Pc];
+        for (i, w) in cases.iter().zip(want) {
+            let d = decide(i, None);
+            assert_eq!(d.target, w, "{d:?}");
+            assert_eq!(pick_pc(&[pc(i.pc_queue_depth, i.pc_queue_secs, None)], i.class.kind == JobKind::Gpu), Some(0));
+        }
+    }
+
+    #[test]
+    fn two_pcs_shortest_wait_wins_and_ties_stay_on_the_main_pc() {
+        assert_eq!(pick_pc(&[pc(0, None, None), pc(0, None, None)], true), Some(0), "tie: main PC");
+        assert_eq!(pick_pc(&[pc(2, None, None), pc(0, None, None)], false), Some(1));
+        // The PC's own wait estimate beats the depth guess.
+        assert_eq!(pick_pc(&[pc(1, Some(5.0), None), pc(0, Some(30.0), None)], false), Some(0));
+        // Main PC offline: the other one.
+        let off = PcCandidate { reachable: false, ..pc(0, None, None) };
+        assert_eq!(pick_pc(&[off.clone(), pc(4, None, None)], true), Some(1));
+        assert_eq!(pick_pc(&[off.clone(), off], true), None);
+        // GPU job: a free PC whose graphics memory is full loses to a busier one with room…
+        assert_eq!(pick_pc(&[pc(0, None, Some(500.0)), pc(1, None, Some(8000.0))], true), Some(1));
+        // …but not for a CPU job, and not when no PC has room (then the wait decides).
+        assert_eq!(pick_pc(&[pc(0, None, Some(500.0)), pc(1, None, Some(8000.0))], false), Some(0));
+        assert_eq!(pick_pc(&[pc(1, None, Some(500.0)), pc(0, None, Some(900.0))], true), Some(1));
+    }
+
+    #[test]
+    fn three_pcs() {
+        let pcs = [pc(3, None, None), pc(1, None, None), pc(1, None, None)];
+        assert_eq!(pick_pc(&pcs, false), Some(1), "first of the tied extras");
+        let pcs = [pc(3, None, None), pc(2, None, Some(100.0)), pc(2, None, None)];
+        assert_eq!(pick_pc(&pcs, true), Some(2), "unknown memory counts as room");
+        let pcs = [pc(0, None, Some(4000.0)), pc(0, None, None), pc(0, Some(0.0), None)];
+        assert_eq!(pick_pc(&pcs, true), Some(0));
+    }
+
+    #[test]
+    fn history_remembers_which_pc_ran_a_job() {
+        let h = History::in_memory().unwrap();
+        h.record(&run("ffmpeg", Target::Pc, 10, 1.0)).unwrap();
+        h.record(&JobRecord { pc_name: Some("STUDIO"), ..run("ffmpeg", Target::Pc, 10, 1.0) }).unwrap();
+        let r = h.recent(5);
+        assert_eq!(r[0]["pc_name"], "STUDIO");
+        assert!(r[1]["pc_name"].is_null());
     }
 }

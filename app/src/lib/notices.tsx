@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (c) 2026 walidriachy
 /**
- * Notices on the Status page (update, versions, open Claude sessions, folder copy). Each one can be
- * closed; closed ones move to the bell next to "PC Bridge" in the sidebar, where they can be read
- * again or put back. A notice whose content changes (a new version, a different number of
+ * Notices on the Status page (update, versions, open Claude sessions, folder copy, names Windows
+ * refuses, a stuck copy, a copy service that isn't answering, a PC drive that is almost full, a PC graphics card that is too hot or out of memory during a job). Each one can be closed; closed ones move to the bell next to "PC Bridge"
+ * in the sidebar, where they can be read again or put back. A notice whose content changes (a new version, a different number of
  * sessions) gets a new id, so it shows again.
  */
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
-import { api } from "./api";
+import { api, errText } from "./api";
+import { copying, forHowLong, listKey, shownName, stuckKind, stuckReason, type BadName, type SyncFolder } from "./copywatch";
 import { usePoll } from "./poll";
+import { healthWords, needsRestart, type Side, type SyncHealth } from "./synchealth";
 import { useBridge } from "./bridge";
+import { driveLine, driveName, lowSpace, readDisk, size } from "./disk";
+import { gpuWarningText, readGpuWarnings } from "./gpuwarn";
 
 export interface Notice {
   id: string;
@@ -20,6 +24,11 @@ export interface Notice {
   /** A button or link under the text, e.g. "See what's new". */
   action?: { label: string; run: () => void };
 }
+
+/** Names listed in the notice; the rest are counted. */
+const SHOW_NAMES = 5;
+/** The Mac stops looking after this many (bridge-core winnames::MAX_HITS). */
+const MAX_NAMES = 200;
 
 const CLOSED_KEY = "pcb-closed-notices";
 const CLEARED_KEY = "pcb-cleared-notices";
@@ -67,6 +76,12 @@ function useCurrentNotices(): Notice[] {
     api.appInfo().then((i) => setMacVersion(i.version)).catch(() => {});
     api.whatsNew().then(setWhatsNew).catch(() => setWhatsNew(null));
   }, [mac]);
+  // Cheap: answers from the Mac's last background look (once an hour at most).
+  const { data: badNames, reload: reloadBadNames } = usePoll(
+    "bad-names",
+    () => (mac ? api.badNames() : Promise.resolve([] as BadName[])),
+    30000,
+  );
   const { data: stale } = usePoll(
     "stale-sessions",
     () => (mac ? api.staleClaudeSessions() : Promise.resolve({ code: 0, desktop: false })),
@@ -123,7 +138,70 @@ function useCurrentNotices(): Notice[] {
       ),
     });
   }
-  const sync = (b.raw?.sync as any[] | undefined)?.filter((f) => f.percent != null && f.need_files > 0) ?? [];
+  if (badNames && badNames.length > 0) {
+    out.push({
+      id: `badnames:${listKey(badNames.map((n) => `${n.folder}/${n.path}`))}`,
+      tone: "amber",
+      kicker: "Folder copy",
+      title: "Some names can't be copied to Windows",
+      body: <BadNameList items={badNames} reload={reloadBadNames} />,
+    });
+  }
+  for (const { side, state } of needsRestart(b.raw?.sync_health as SyncHealth | undefined)) {
+    const w = healthWords(side, state);
+    out.push({
+      id: `synchealth:${side}:${state}`,
+      tone: "amber",
+      kicker: "Folder copy",
+      title: w.title,
+      body: <RestartSync side={side} text={w.body} button={w.button} />,
+    });
+  }
+  // Shown only while the condition holds (found by the Mac's background check).
+  for (const w of b.reachable ? readGpuWarnings(b.raw) : []) {
+    const t = gpuWarningText(w);
+    out.push({ id: `gpu-warn:${w.kind}:${w.since}`, tone: "amber", kicker: "PC graphics card", title: t.title, body: t.body });
+  }
+  const disk = b.reachable ? readDisk(b.raw?.pc) : null;
+  if (disk?.root_drive && lowSpace(disk.root_drive)) {
+    const own = disk.reclaim.total_bytes;
+    out.push({
+      id: `pc-disk-low:${driveName(disk.root_drive.path)}`,
+      tone: "amber",
+      kicker: "PC disk",
+      title: "The PC's drive is almost full",
+      body: (
+        <>
+          {driveLine(disk.root_drive)}. Jobs that write big files may fail.{" "}
+          {own > 0
+            ? `PC Bridge can free ${size(own)} of its own old files: Settings → PC storage → Clean up.`
+            : "Free some space on the PC to keep jobs running."}
+        </>
+      ),
+    });
+  }
+  const all = ((b.raw?.sync as SyncFolder[] | undefined) ?? []).filter(copying);
+  const stuck = all.filter((f) => f.stuck);
+  const sync = all.filter((f) => !f.stuck);
+  if (stuck.length > 0) {
+    out.push({
+      id: `sync-stuck:${stuck.map((f) => `${f.name}:${stuckKind(f)}`).join("|")}`,
+      tone: "amber",
+      kicker: "Folder copy",
+      title: "Copying is stuck",
+      body: (
+        <>
+          {stuck.map((f) => (
+            <span key={f.name} className="v2-stuck">
+              <b>{f.name}</b>: {Math.floor(f.percent ?? 0)}%, {Number(f.need_files).toLocaleString()} file
+              {f.need_files === 1 ? " hasn't" : "s haven't"} reached the PC
+              {f.stuck_since ? ` ${forHowLong(f.stuck_since)}` : ""}. {stuckReason(f)}
+            </span>
+          ))}
+        </>
+      ),
+    });
+  }
   if (sync.length > 0) {
     out.push({
       id: "sync",
@@ -132,13 +210,82 @@ function useCurrentNotices(): Notice[] {
       title: "Copying folders to the PC",
       body: (
         <>
-          {sync.map((f) => `${f.name}: ${Math.floor(f.percent)}%, ${Number(f.need_files).toLocaleString()} files to go`).join(" · ")}.
+          {sync.map((f) => `${f.name}: ${Math.floor(f.percent ?? 0)}%, ${Number(f.need_files).toLocaleString()} files to go`).join(" · ")}.
           {" "}Jobs send the files they need themselves, so they don't have to wait for this.
         </>
       ),
     });
   }
   return out;
+}
+
+/** The copy service notice's text and its restart button (it only ever restarts on a click). */
+function RestartSync({ side, text, button }: { side: Side; text: string; button: string }) {
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+  const [err, setErr] = useState("");
+  const restart = () => {
+    setBusy(true);
+    setErr("");
+    setMsg("");
+    (side === "mac" ? api.restartMacSync().then(() => "Restarted. This notice goes away at the next check if it's answering.") : api.restartPcSync())
+      .then(setMsg)
+      .catch((e) => setErr(errText(e)))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <>
+      {text}
+      <span className="v2-restart">
+        <button className="out-btn pb-press" disabled={busy} onClick={restart}>
+          {busy ? "Restarting…" : button}
+        </button>
+      </span>
+      {msg && <span className="v2-more">{msg}</span>}
+      {err && <span className="v2-err">{err}</span>}
+    </>
+  );
+}
+
+/** The refused names, a few at a time, each with a Rename button (only ever renamed on a click). */
+function BadNameList({ items, reload }: { items: BadName[]; reload: () => void }) {
+  const [busy, setBusy] = useState("");
+  const [err, setErr] = useState("");
+  const shown = items.slice(0, SHOW_NAMES);
+  const more = items.length - shown.length;
+  const rename = (n: BadName) => {
+    const key = `${n.folder}/${n.path}`;
+    setBusy(key);
+    setErr("");
+    api
+      .renameBadName(n.folder, n.path)
+      .then(() => reload())
+      .catch((e) => setErr(errText(e)))
+      .finally(() => setBusy(""));
+  };
+  return (
+    <>
+      Windows doesn't allow these names, so they never reach the PC. Renaming changes the name on this Mac too.
+      <span className="v2-badnames">
+        {shown.map((n) => {
+          const key = `${n.folder}/${n.path}`;
+          return (
+            <span key={key} className="row">
+              <span className="what">
+                <b>{shownName(n.path)}</b> in {n.folder}
+                {n.path.includes("/") ? `/${n.path.slice(0, n.path.lastIndexOf("/"))}` : ""} {n.reason}.
+              </span>
+              <button className="out-btn pb-press" disabled={busy !== ""} onClick={() => rename(n)}>
+                {busy === key ? "Renaming…" : `Rename to “${n.suggested_name}”`}
+              </button>
+            </span>
+          );
+        })}
+      </span>
+      {more > 0 && <span className="v2-more">… and {more}{items.length >= MAX_NAMES ? "+" : ""} more.</span>}
+      {err && <span className="v2-err">{err}</span>}
+    </>
+  );
 }
 
 interface Notices {
