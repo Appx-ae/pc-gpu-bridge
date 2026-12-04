@@ -4,6 +4,19 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.1.13] — 2026-12-04
+
+### Added
+- **Colour styles.** Settings → Colour style changes the soft colours behind the glass: Aurora (violet, blue and green), Sunset, Ocean, Forest or Graphite. The main window, setup and the menu bar panel all follow your choice.
+- **Notices can be closed.** Each notice on Status (an update, different versions, Claude sessions to restart, folder copying) has a ×. Closed notices go to a bell next to "PC Bridge", where you can read them again, put them back on Status, or clear them one by one or all at once.
+
+### Changed
+- **More see-through glass.** The window and the menu bar panel use the Mac's frosted blur with a darker tint and coloured glows, and the menu bar panel has rounded corners and a soft shadow instead of a square one.
+- **No scroll bars inside boxes.** Lists still scroll, without the bars.
+
+### Fixed
+- **The window could not be moved.** You can drag it again by its top edge or by the "PC Bridge" name.
+
 ## [0.1.12] — 2026-12-04
 
 ### Fixed
@@ -171,7 +184,8 @@ First public release.
 - The Tailscale check on the Mac reported "not connected" when the app was opened from Finder. The Tailscale CLI needs `TAILSCALE_BE_CLI=1` when there's no terminal.
 - Mac paths are now always built with `/`, including in the Windows build of the shared core.
 
-[Unreleased]: https://github.com/walidriachy/pc-gpu-bridge/compare/v0.1.12...HEAD
+[Unreleased]: https://github.com/walidriachy/pc-gpu-bridge/compare/v0.1.13...HEAD
+[0.1.13]: https://github.com/walidriachy/pc-gpu-bridge/compare/v0.1.12...v0.1.13
 [0.1.12]: https://github.com/walidriachy/pc-gpu-bridge/compare/v0.1.11...v0.1.12
 [0.1.11]: https://github.com/walidriachy/pc-gpu-bridge/compare/v0.1.10...v0.1.11
 [0.1.10]: https://github.com/walidriachy/pc-gpu-bridge/compare/v0.1.9...v0.1.10
