@@ -295,7 +295,15 @@ pub async fn win_install(id: String) -> Result<Value, String> {
             let pkg = PACKAGES.iter().find(|p| p.0 == id).ok_or(format!("Unknown item: {id}"))?.1;
             run(
                 "winget",
-                &["install", "--id", pkg, "-e", "--silent", "--accept-package-agreements", "--accept-source-agreements"],
+                &[
+                    "install",
+                    "--id",
+                    pkg,
+                    "-e",
+                    "--silent",
+                    "--accept-package-agreements",
+                    "--accept-source-agreements",
+                ],
             )
         };
         refresh_path();
