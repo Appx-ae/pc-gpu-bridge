@@ -208,6 +208,7 @@ timeline
   v0.1.12 : Faster PC status on Windows
   v0.1.13 : Colour styles, closable notices, movable window
   v0.1.14 : 120 Hz motion : Finder actions : Previews : Run later : PC storage and models : GPU warnings : Several PCs
+  v0.1.15 : PC setup no longer says winget is missing when FFmpeg is installed
   v0.2 : Background jobs : Live progress and log viewer : Better estimates : Learned RAM/VRAM : Signed and notarised builds
   v0.3 : Several PCs / GPUs : Linux PC agent : Wake via Tailscale relay when away from home
 ```
