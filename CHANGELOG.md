@@ -4,6 +4,9 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+### Fixed
+- **PC wizard: "FFmpeg: winget (App Installer) is missing" when FFmpeg was already installed.** Step "Install the tools" said winget was missing even though winget had just run and answered "already installed, no newer version". It now says winget is missing only when it can't start, and its "already installed" answer is no longer reported as a failure. The tool check also looks in winget's own folder (`%LOCALAPPDATA%\Microsoft\WinGet\Packages`) for FFmpeg and Syncthing and adds that folder to the user PATH when Windows can't find them by name, and it keeps the app's own PATH plus winget's folders when it re-reads PATH after an install.
+
 ## [0.1.14] — 2026-12-04
 
 ### Added

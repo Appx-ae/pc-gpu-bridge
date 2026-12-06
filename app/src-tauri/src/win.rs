@@ -82,9 +82,80 @@ fn refresh_path() {
     let o = powershell(
         "[Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')",
     );
-    if o.ok() && !o.stdout.trim().is_empty() {
-        std::env::set_var("PATH", o.stdout.trim());
+    let registry = if o.ok() { o.stdout.trim().to_string() } else { String::new() };
+    // Keep what this process already had (if the registry read fails, nothing is lost), and add
+    // the folders winget uses for its command aliases and for itself (App Installer).
+    let current = std::env::var("PATH").unwrap_or_default();
+    let mut extra = Vec::new();
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        let ms = PathBuf::from(local).join("Microsoft");
+        extra.push(ms.join("WinGet").join("Links").display().to_string());
+        extra.push(ms.join("WindowsApps").display().to_string());
     }
+    std::env::set_var("PATH", merge_path(&[registry.as_str(), current.as_str(), extra.join(";").as_str()]));
+}
+
+/// Join PATH strings, dropping empty and repeated folders (the first one wins; case and a
+/// trailing `\` don't matter, as on Windows).
+fn merge_path(parts: &[&str]) -> String {
+    let mut seen = std::collections::HashSet::new();
+    parts
+        .iter()
+        .flat_map(|p| p.split(';'))
+        .map(str::trim)
+        .filter(|d| !d.is_empty() && seen.insert(d.trim_end_matches('\\').to_lowercase()))
+        .collect::<Vec<_>>()
+        .join(";")
+}
+
+/// winget exit codes for "already installed, nothing newer" (same list as the helper's
+/// `programs.py`). winget returns them as negative numbers; compare the unsigned value.
+const WINGET_ALREADY_INSTALLED: [u32; 2] = [
+    0x8A15_002B, // APPINSTALLER_CLI_ERROR_UPDATE_NOT_APPLICABLE: installed, no newer version
+    0x8A15_0061, // APPINSTALLER_CLI_ERROR_PACKAGE_ALREADY_INSTALLED
+];
+
+fn winget_already_installed(code: i32) -> bool {
+    WINGET_ALREADY_INSTALLED.contains(&(code as u32))
+}
+
+/// winget's "portable" packages (FFmpeg, Syncthing) unpack to
+/// `%LOCALAPPDATA%\Microsoft\WinGet\Packages\<id>_<source>\…`. Find `<exe>.exe` there, for when
+/// PATH doesn't lead to it.
+fn winget_portable_exe(package: &str, exe: &str) -> Option<PathBuf> {
+    let base = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Microsoft").join("WinGet").join("Packages");
+    let prefix = format!("{}_", package.to_lowercase());
+    let file = format!("{exe}.exe");
+    std::fs::read_dir(base)
+        .ok()?
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().to_lowercase().starts_with(&prefix))
+        .find_map(|e| find_file(&e.path(), &file, 3))
+}
+
+/// `name` in `dir` or up to `depth` folders below it.
+fn find_file(dir: &Path, name: &str, depth: u32) -> Option<PathBuf> {
+    let entries: Vec<PathBuf> = std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).collect();
+    for p in &entries {
+        if p.is_file() && p.file_name().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(name)) {
+            return Some(p.clone());
+        }
+    }
+    if depth == 0 {
+        return None;
+    }
+    entries.iter().filter(|p| p.is_dir()).find_map(|p| find_file(p, name, depth - 1))
+}
+
+/// winget's own copy of a portable tool, with its folder added to the user PATH so the helper
+/// and new windows find it by name from now on.
+fn winget_copy_on_path(package: &str, exe: &str) -> Option<String> {
+    let found = winget_portable_exe(package, exe)?;
+    if let Some(dir) = found.parent() {
+        powershell(&add_to_user_path_script(&dir.display().to_string()));
+        refresh_path();
+    }
+    Some(found.display().to_string())
 }
 
 // ---------------------------------------------------------------- Claude Code location
@@ -170,7 +241,13 @@ fn tool_present(id: &str) -> (bool, String) {
     match id {
         "tailscale" => (crate::mac::tailscale_bin().is_some(), String::new()),
         "ffmpeg" => {
-            let o = run("ffmpeg", &["-hide_banner", "-encoders"]);
+            let args = ["-hide_banner", "-encoders"];
+            let mut o = run("ffmpeg", &args);
+            if !o.ok() {
+                if let Some(exe) = winget_copy_on_path("Gyan.FFmpeg", "ffmpeg") {
+                    o = run(&exe, &args);
+                }
+            }
             let nvenc = o.stdout.contains("h264_nvenc");
             (o.ok(), if o.ok() && !nvenc { "installed, but without the NVIDIA encoder".into() } else { String::new() })
         }
@@ -187,8 +264,10 @@ fn tool_present(id: &str) -> (bool, String) {
             None => (false, String::new()),
         },
         other => {
-            let check = PACKAGES.iter().find(|p| p.0 == other).map(|p| p.2).unwrap_or(other);
-            (which(check).is_some(), String::new())
+            let pkg = PACKAGES.iter().find(|p| p.0 == other);
+            let check = pkg.map(|p| p.2).unwrap_or(other);
+            let found = which(check).is_some() || pkg.and_then(|p| winget_copy_on_path(p.1, check)).is_some();
+            (found, String::new())
         }
     }
 }
@@ -226,17 +305,30 @@ pub async fn win_install(id: String) -> Result<Value, String> {
             let tail: Vec<&str> = combined.lines().rev().take(8).collect();
             return Err(format!(
                 "The install didn't finish. {}\nDetails:\n{}",
-                if which("winget").is_none() {
-                    "“winget” (App Installer) is missing — install “App Installer” from the Microsoft Store, then try again."
-                } else {
-                    ""
-                },
+                install_hint(&id, &log),
                 tail.into_iter().rev().collect::<Vec<_>>().join("\n")
             ));
         }
         Ok(json!({"id": id, "installed": true, "detail": detail}))
     })
     .await
+}
+
+/// The plain sentence in front of a failed install's log lines.
+fn install_hint(id: &str, log: &crate::util::Out) -> &'static str {
+    if id == "claude" {
+        return "";
+    }
+    // Only call winget missing when it couldn't start (`run` reports that as code -1 with no
+    // output). It used to ask `where winget`, which could come up empty right after winget ran.
+    let winget_ran = log.code != -1 || !log.stdout.trim().is_empty();
+    if !winget_ran {
+        "“winget” (App Installer) is missing — install “App Installer” from the Microsoft Store, then try again."
+    } else if winget_already_installed(log.code) {
+        "Windows says it's already installed, but PC Bridge can't find it. Right-click the PC Bridge icon by the clock → “Quit PC Bridge”, open it again, then click “Install everything” again."
+    } else {
+        ""
+    }
 }
 
 #[tauri::command]
@@ -918,6 +1010,51 @@ pub async fn run_diagnostics_win(app: tauri::AppHandle) -> Result<Vec<Value>, St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn out(code: i32, stdout: &str) -> crate::util::Out {
+        crate::util::Out { code, stdout: stdout.into(), stderr: String::new() }
+    }
+
+    #[test]
+    fn winget_already_installed_codes_match_the_helper() {
+        // winget hands these back as negative i32 exit codes.
+        assert!(winget_already_installed(0x8A15_002Bu32 as i32));
+        assert!(winget_already_installed(0x8A15_0061u32 as i32));
+        assert!(!winget_already_installed(0));
+        assert!(!winget_already_installed(0x8A15_0109u32 as i32));
+    }
+
+    #[test]
+    fn install_hint_only_calls_winget_missing_when_it_could_not_start() {
+        // The real case: winget ran and said "already installed, no upgrade".
+        let already = out(0x8A15_002Bu32 as i32, "Found an existing package already installed.");
+        assert!(!install_hint("ffmpeg", &already).contains("missing"));
+        assert!(install_hint("ffmpeg", &already).contains("already installed"));
+        // winget couldn't start at all.
+        let missing = crate::util::Out { code: -1, stdout: String::new(), stderr: "program not found".into() };
+        assert!(install_hint("ffmpeg", &missing).contains("App Installer"));
+        // Some other winget failure: just the log lines.
+        assert_eq!(install_hint("ffmpeg", &out(1, "Installer failed")), "");
+        assert_eq!(install_hint("claude", &missing), "");
+    }
+
+    #[test]
+    fn merge_path_keeps_order_and_drops_repeats() {
+        assert_eq!(merge_path(&[r"C:\A;C:\B\", r"c:\b;;C:\C", ""]), r"C:\A;C:\B\;C:\C");
+        assert_eq!(merge_path(&["", ""]), "");
+    }
+
+    #[test]
+    fn finds_an_exe_a_few_folders_down() {
+        let tmp = std::env::temp_dir().join(format!("pcb-find-{}", std::process::id()));
+        let pkg = tmp.join("Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe");
+        let bin = pkg.join("ffmpeg-9.1-full_build").join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("ffmpeg.exe"), b"").unwrap();
+        assert_eq!(find_file(&tmp, "FFMPEG.exe", 3), Some(bin.join("ffmpeg.exe")));
+        assert_eq!(find_file(&tmp, "ffmpeg.exe", 1), None);
+        std::fs::remove_dir_all(&tmp).ok();
+    }
 
     #[test]
     fn reads_agent_version_from_init_py() {
