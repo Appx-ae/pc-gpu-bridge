@@ -93,6 +93,7 @@ impl AgentClient {
         let http = reqwest::blocking::Client::builder()
             .user_agent(crate::origin::user_agent())
             .connect_timeout(Duration::from_secs(4))
+            .dns_resolver(std::sync::Arc::new(crate::tailnet::Resolver))
             .timeout(None)
             .build()
             .expect("http client");

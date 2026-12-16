@@ -126,11 +126,11 @@ impl Syncthing {
             .ok_or_else(|| "no device id".into())
     }
 
-    pub fn add_device(&self, id: &str, name: &str, address: &str) -> Result<(), String> {
+    pub fn add_device(&self, id: &str, name: &str, addresses: &[String]) -> Result<(), String> {
         self.call(
             reqwest::Method::PUT,
             &format!("/rest/config/devices/{id}"),
-            Some(json!({"deviceID": id, "name": name, "addresses": [address]})),
+            Some(json!({"deviceID": id, "name": name, "addresses": addresses})),
         )
         .map(|_| ())
     }

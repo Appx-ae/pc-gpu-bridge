@@ -4,6 +4,10 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+### Fixed
+- **PC not reachable from the Mac after Windows or Tailscale restarts.** The PC's helper looked for Tailscale only once, when it started. If Tailscale connected later, or restarted to update, the helper kept answering on the PC itself but not to the Mac until it was restarted. It now checks every 15 seconds and opens its Tailscale address again by itself.
+- **"Can't reach the PC" when the Mac can't look up its name.** When macOS stops finding the PC's Tailscale name, PC Bridge now asks Tailscale for the address directly. Folder copying uses that address too.
+
 ## [0.1.15] — 2026-12-06
 
 ### Fixed

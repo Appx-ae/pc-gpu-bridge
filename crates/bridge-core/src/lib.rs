@@ -20,6 +20,7 @@ pub mod router;
 pub mod secrets;
 pub mod shim;
 pub mod syncthing;
+pub mod tailnet;
 pub mod thumbs;
 pub mod winnames;
 pub mod wol;

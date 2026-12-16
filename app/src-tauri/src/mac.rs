@@ -787,7 +787,10 @@ pub fn apply_sharing(state: &AppState, cfg: &mut BridgeConfig) -> Result<Value, 
             )
             .map_err(|e| e.to_string())?;
         let pc_id = r["pc_device_id"].as_str().ok_or("The PC didn't return its Syncthing ID")?.to_string();
-        st.add_device(&pc_id, "PC", &format!("tcp://{}:22000", cfg.pc_host))?;
+        // Its Tailscale address too: the name alone stops working when this Mac can't look it up.
+        let mut addresses = vec![format!("tcp://{}:22000", cfg.pc_host)];
+        addresses.extend(bridge_core::tailnet::tailscale_ip(&cfg.pc_host).map(|ip| format!("tcp://{ip}:22000")));
+        st.add_device(&pc_id, "PC", &addresses)?;
         for f in &list {
             st.share_folder(&f.name, Path::new(&f.mac_path), std::slice::from_ref(&pc_id))?;
         }
