@@ -4,6 +4,8 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.1.16] — 2026-12-16
+
 ### Fixed
 - **PC not reachable from the Mac after Windows or Tailscale restarts.** The PC's helper looked for Tailscale only once, when it started. If Tailscale connected later, or restarted to update, the helper kept answering on the PC itself but not to the Mac until it was restarted. It now checks every 15 seconds and opens its Tailscale address again by itself.
 - **"Can't reach the PC" when the Mac can't look up its name.** When macOS stops finding the PC's Tailscale name, PC Bridge now asks Tailscale for the address directly. Folder copying uses that address too.
@@ -221,7 +223,8 @@ First public release.
 - The Tailscale check on the Mac reported "not connected" when the app was opened from Finder. The Tailscale CLI needs `TAILSCALE_BE_CLI=1` when there's no terminal.
 - Mac paths are now always built with `/`, including in the Windows build of the shared core.
 
-[Unreleased]: https://github.com/walidriachy/pc-gpu-bridge/compare/v0.1.15...HEAD
+[Unreleased]: https://github.com/walidriachy/pc-gpu-bridge/compare/v0.1.16...HEAD
+[0.1.16]: https://github.com/walidriachy/pc-gpu-bridge/compare/v0.1.15...v0.1.16
 [0.1.15]: https://github.com/walidriachy/pc-gpu-bridge/compare/v0.1.14...v0.1.15
 [0.1.14]: https://github.com/walidriachy/pc-gpu-bridge/compare/v0.1.13...v0.1.14
 [0.1.13]: https://github.com/walidriachy/pc-gpu-bridge/compare/v0.1.12...v0.1.13
