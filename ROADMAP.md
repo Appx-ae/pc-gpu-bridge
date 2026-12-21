@@ -157,7 +157,7 @@ timeline
   v0.1.3 : Missing programs - one-click install (15 MCP tools) : Faster jobs on big shared folders : PyTorch in the wizard : Mac "damaged" fix
   v0.1.4 : Router learns from both machines : No more Keychain prompt : One pairing per Mac : Safer file sync
   v0.1.5 — now : Decide before waking : Real queue estimate : Finish notifications : Setup refresh after updates
-  v0.2 : Background jobs : Live progress and log viewer : Better estimates : Learned RAM/VRAM : Signed + notarised builds
+  v0.2 : Background jobs : Live progress and log viewer : Better estimates : Learned RAM/VRAM : Signed Windows app
   v0.3 : Several PCs / GPUs : Linux PC agent : Wake from away via an always-on tailnet device
 ```
 
@@ -170,7 +170,8 @@ timeline
 | 0.2 | **Live progress and log viewer** (percent / ETA) for ffmpeg, Blender, Python progress bars and ComfyUI, in the menu bar and the Jobs tab | Long encodes currently show only "running" |
 | 0.2 | **Better estimates** from video length, frame ranges and step counts, shown before the job starts | Seconds-per-MB is a rough guess for renders and diffusion |
 | 0.2 | **Learned RAM/VRAM** per kind of job, used by the memory guard and to wait for free VRAM | Memory needs are fixed guesses today |
-| 0.2 | Code signing + notarisation | Removes the "unidentified developer" / SmartScreen steps |
+| ✅ **0.1.18** | Mac: Developer ID signing + notarisation | Removes the "Open Anyway" step on the Mac |
+| 0.2 | Windows code signing | Removes the SmartScreen step |
 | 0.2 | Send whole project folders for Node/Docker without a separate `npm ci` on the PC | Removes a known limitation |
 | 0.3 | Several PCs, choose by free VRAM | Households/studios with more than one GPU box |
 | 0.3 | Linux PC agent (same Python agent, systemd unit) | Many GPU boxes run Linux |
@@ -204,7 +205,7 @@ timeline
 - `pc_install` covers a fixed list of seven programs. A Windows "Yes" (UAC) prompt on the PC may need someone at the PC. A CPU-only PyTorch, or torch without torchvision, still counts as "installed".
 - Wake-on-LAN works only when the Mac is on the same home network as the PC (Tailscale can't carry the wake signal).
 - Node/Docker offload needs the project's dependencies installed on the PC side (Windows `node_modules` are not synced from the Mac).
-- The apps are **not signed with a paid certificate** (the Mac app is ad-hoc signed from 0.1.3): macOS Gatekeeper and Windows SmartScreen warn on first open (one-time "Open Anyway" / "Run anyway" in `docs/GUIDE.md`). From 0.1.4 the pairing key is kept in a private file, so updates no longer bring back the Keychain password prompt.
+- The Windows app is **not signed with a paid certificate**: SmartScreen warns on first open (one-time "Run anyway" in `docs/GUIDE.md`). The Mac app is signed and notarized from 0.1.18. From 0.1.4 the pairing key is kept in a private file, so updates no longer bring back the Keychain password prompt.
 - GitHub stores release files with spaces as dots, so the downloads are named `PC.Bridge.dmg` / `PC.Bridge.Setup.exe` (the release page label shows the readable name).
 - The Windows side (winget installs, WoL adapter script, power plan, tray) is compiled and built in CI but was not run on a real Windows PC during development.
 - Only an Apple Silicon DMG is produced (no Intel Mac build).

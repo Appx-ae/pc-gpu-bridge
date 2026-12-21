@@ -74,6 +74,10 @@ Every source file starts with two lines naming the license and the copyright hol
 ## Releasing (maintainers)
 
 1. Move the *Unreleased* changelog entries under the new version, and bump `version` in `app/package.json`, `app/src-tauri/tauri.conf.json` and the `Cargo.toml` files.
-2. Commit, then `git tag vX.Y.Z && git push --tags`. The release workflow builds and uploads both installers, the signed update files and `latest.json`. The installed apps pick the new version up by themselves.
+2. Commit, then `git tag vX.Y.Z && git push --tags`. The release workflow builds and uploads both installers, the signed update files and `latest.json`. The release stays a draft until both installers are built and checked. The installed apps pick the new version up by themselves.
 
-Automatic updates are signed. The release workflow needs two repository secrets: `TAURI_SIGNING_PRIVATE_KEY` (the contents of the private key made with `npx tauri signer generate`) and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. The matching public key is in `app/src-tauri/tauri.conf.json` → `plugins.updater.pubkey`. **Keep a backup of the private key.** If it's lost, existing installs can't verify new updates and everyone has to reinstall by hand once. CI builds aren't signed (`app/src-tauri/tauri.ci.conf.json`).
+To try a build before releasing, run the workflow by hand (Actions → Release → Run workflow) and leave the tag empty. It signs, checks and builds everything the same way, publishes nothing, and attaches the files to the run.
+
+The Mac app is signed and notarized with these repository secrets: `APPLE_CERTIFICATE` (the Developer ID `.p12` in base64), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_API_KEY_P8`, `APPLE_API_KEY` (its key ID) and `APPLE_API_ISSUER`. A release stops when one is missing.
+
+Automatic updates are signed separately. The release workflow needs two repository secrets: `TAURI_SIGNING_PRIVATE_KEY` (the contents of the private key made with `npx tauri signer generate`) and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. The matching public key is in `app/src-tauri/tauri.conf.json` → `plugins.updater.pubkey`. **Keep a backup of the private key.** If it's lost, existing installs can't verify new updates and everyone has to reinstall by hand once. CI builds aren't signed (`app/src-tauri/tauri.ci.conf.json`).

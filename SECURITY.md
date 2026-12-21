@@ -33,5 +33,5 @@ PC Bridge lets one Mac run commands on one PC, so the design concentrates on mak
 
 * Anyone who controls your **Mac user account** can use PC Bridge, the same as they could use anything else on that account.
 * Anyone on your **tailnet** can reach the agent's port, but can't use it without a token. Keep your tailnet to your own devices, or use Tailscale ACLs.
-* The apps are **not signed with a paid certificate**. The Mac app has an ad-hoc signature (from 0.1.3), which proves the files weren't changed after the build but not who built them. Download the apps only from this repository's Releases page. Automatic updates are separately signed with the project's update key and refused if the signature doesn't match.
+* The **Mac app is signed with an Apple Developer ID and checked by Apple** (from 0.1.18), and the release stops if macOS would not accept it. The **Windows app is not signed** with a paid certificate. Download the apps only from this repository's Releases page. Automatic updates are separately signed with the project's update key and refused if the signature doesn't match.
 * The `allowlist` in `settings.json` applies to `/run` jobs. Program installs are limited by the catalog instead.
