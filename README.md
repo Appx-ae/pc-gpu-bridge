@@ -184,9 +184,9 @@ bash scripts/e2e-real-agent.sh                 # real Python agent ⇄ Rust engi
 | `app/src/` | React + TypeScript UI (wizards, Status, Jobs, Settings, Help) |
 | `app/src-tauri/` | Tauri v2 backend: Mac and Windows system actions, tray, CLI modes |
 | `scripts/` | End-to-end test script |
-| `.github/workflows/` | CI (Linux, macOS, Windows) and the release pipeline |
+| `.github/workflows/` | CI (Linux, Windows) and the release pipeline |
 
-**CI** runs the Python tests and ruff, the UI lint and tests, Rust fmt, clippy and tests, the real-agent end-to-end test, and installer builds on macOS and Windows. **Releases:** pushing a `v*` tag builds `PC Bridge.dmg` and `PC Bridge Setup.exe` and attaches them to the GitHub release.
+**CI** runs the Python tests and ruff, the UI lint and tests, Rust fmt, clippy and tests, and the installer build, on Linux and Windows. The same checks and the real-agent end-to-end test run on the maintainer's own Mac before each push. **Releases:** pushing a `v*` tag builds `PC Bridge.dmg` and `PC Bridge Setup.exe` and attaches them to the GitHub release.
 
 ## Project status & roadmap
 

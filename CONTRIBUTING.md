@@ -61,7 +61,7 @@ Run the app with hot reload: `cd app && npx tauri dev`.
 ## Pull requests
 
 1. Fork, then create a branch from `main`.
-2. Add or update tests. CI must be green on Linux, macOS and Windows.
+2. Add or update tests. CI must be green on Linux and Windows. The Mac checks run on the maintainer's own Mac.
 3. Update `CHANGELOG.md` (under *Unreleased*), plus `ROADMAP.md` and the docs if behaviour changed.
 4. Describe what you tested. Say whether you tried it on a real Mac and PC.
 

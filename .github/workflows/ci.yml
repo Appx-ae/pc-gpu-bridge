@@ -61,8 +61,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-latest
-            bundles: dmg
+          # No Mac here: the Mac checks run on the maintainer's own Mac before each push.
           - os: windows-latest
             bundles: nsis
     steps:
@@ -92,13 +91,6 @@ jobs:
         run: cargo test --workspace
         env:
           PCBRIDGE_NO_NOTIFY: "1"
-      - name: Real Python agent ⇄ Rust end-to-end
-        if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          python -m venv agent/.venv
-          agent/.venv/bin/python -m pip install -q -e agent
-          bash scripts/e2e-real-agent.sh
       - name: Build installer (${{ matrix.bundles }})
         working-directory: app
         # CI builds aren't released, so they aren't signed for the updater.
@@ -107,7 +99,6 @@ jobs:
         with:
           name: installer-${{ runner.os }}
           path: |
-            target/release/bundle/dmg/*.dmg
             target/release/bundle/nsis/*.exe
           if-no-files-found: error
           retention-days: 7
