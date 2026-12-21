@@ -25,6 +25,8 @@ pub struct WinState {
     pub want_comfy: bool,
     pub want_pytorch: bool,
     pub use_wsl: bool,
+    /// The last version whose news was read.
+    pub seen_version: String,
 }
 
 fn state_path() -> PathBuf {
@@ -44,6 +46,20 @@ fn save_state(s: &WinState) -> Result<(), String> {
     let p = state_path();
     std::fs::create_dir_all(p.parent().unwrap()).map_err(|e| e.to_string())?;
     std::fs::write(p, serde_json::to_string_pretty(s).unwrap()).map_err(|e| e.to_string())
+}
+
+/// First start of a new version: keep its news for the window. A fresh install has none.
+pub fn after_update() {
+    let s = load_state();
+    if !s.setup_complete {
+        let _ = news_read();
+    } else if s.seen_version != env!("CARGO_PKG_VERSION") {
+        crate::mac::set_news(&s.seen_version, vec![]);
+    }
+}
+
+pub fn news_read() -> Result<(), String> {
+    save_state(&WinState { seen_version: env!("CARGO_PKG_VERSION").into(), ..load_state() })
 }
 
 #[tauri::command]

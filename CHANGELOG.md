@@ -4,6 +4,13 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+### Added
+- **What's new, in the app.** After an update, the notice on Status shows what changed, on the Mac and now on the PC too. Continue closes it for good.
+- **Restart to update.** When an update is ready while the window is open, PC Bridge says so once. The button is on Status, in Settings and in the menu bar or tray.
+
+### Changed
+- **Updates don't interrupt.** PC Bridge restarts by itself only while its window is closed and the PC has no job running or waiting. On the Mac that is new.
+
 ## [0.1.16] — 2026-12-16
 
 ### Fixed

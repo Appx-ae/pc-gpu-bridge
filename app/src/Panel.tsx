@@ -9,6 +9,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, errText, type Route } from "./lib/api";
 import { BridgeProvider, useBridgeSource, type Bridge } from "./lib/bridge";
 import { COLORS } from "./lib/live";
+import { restartToUpdate, useUpdateReady } from "./lib/update";
 import { GpuArea, RouteSwitch, num } from "./components/v2";
 
 const ICONS = {
@@ -57,6 +58,7 @@ function Body() {
   const [note, setNote] = useState("");
   const card = useRef<HTMLDivElement>(null);
   const shown = route ?? b.route;
+  const updateReady = useUpdateReady();
   const paused = shown === "mac";
 
   useEffect(() => setRoute(null), [b.route]);
@@ -98,6 +100,12 @@ function Body() {
             </div>
             <RouteSwitch value={shown} onChange={pick} />
           </div>
+
+          {updateReady && (
+            <button className="update pb-press" onClick={() => void restartToUpdate().then(setNote)}>
+              Restart to update to {updateReady}
+            </button>
+          )}
 
           <div className="gpu">
             <div className="r1">

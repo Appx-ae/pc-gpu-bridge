@@ -2,6 +2,7 @@
 // Copyright (c) 2026 walidriachy
 import { useEffect, useState } from "react";
 import { openPath, openUrl } from "@tauri-apps/plugin-opener";
+import { restartToUpdate, useUpdateReady } from "../lib/update";
 import { api, errText, type BridgeConfig, type Platform, type WinState } from "../lib/api";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { Card, CopyBox, Icon, Pill, Toggle, Track } from "../components/ui";
@@ -343,18 +344,13 @@ function FinderActionsCard() {
 function UpdatesCard() {
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
+  const ready = useUpdateReady();
   const check = async () => {
     setBusy(true);
     setMsg("Checking…");
     try {
-      const r = await api.checkForUpdate(false);
-      if (!r.available) {
-        setMsg(`You have the latest version (${r.current}).`);
-      } else {
-        setMsg(`Installing version ${r.version}… PC Bridge will restart by itself.`);
-        const done = await api.checkForUpdate(true);
-        if (done.waiting) setMsg(`Version ${done.version} is ready. It installs as soon as the current PC job finishes.`);
-      }
+      const r = await api.checkForUpdate();
+      setMsg(r.available ? "" : `You have the latest version (${r.current}).`);
     } catch (e) {
       setMsg(errText(e));
     } finally {
@@ -363,8 +359,12 @@ function UpdatesCard() {
   };
   return (
     <Card title="Updates" kicker="SIGNED RELEASES" icon="shield">
-      <p>PC Bridge updates itself: it checks a few minutes after it starts and then every 6 hours, installs the new version and restarts. Every update is signed, so only real PC Bridge releases are installed.</p>
-      <button className="btn" disabled={busy} onClick={check}><Icon name="refresh" size={14} /> Check for updates now</button>
+      <p>PC Bridge updates itself: it checks a few minutes after it starts and then every hour, and restarts into the new version once no job is running and this window is closed. Every update is signed, so only real PC Bridge releases are installed.</p>
+      {ready ? (
+        <button className="btn" onClick={() => void restartToUpdate().then(setMsg)}>Restart to update to {ready}</button>
+      ) : (
+        <button className="btn" disabled={busy} onClick={check}><Icon name="refresh" size={14} /> Check for updates now</button>
+      )}
       {msg && <p className="muted small">{msg}</p>}
     </Card>
   );

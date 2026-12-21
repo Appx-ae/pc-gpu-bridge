@@ -230,6 +230,8 @@ html.panel:not([data-blur="native"]) .mbp { background: rgba(28, 30, 46, 0.96); 
 .mbp .act.pb-press:hover { background: rgba(255, 255, 255, 0.16); }
 .mbp .act.pb-press:active { transform: scale(0.94); }
 .mbp .act[aria-pressed="true"] { background: rgba(251, 191, 36, 0.18); color: var(--pb-amber-text); }
+.mbp .update { min-height: 38px; border-radius: 14px; border: 0; background: rgba(167, 139, 250, 0.22); color: var(--pb-text); font-family: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.mbp .update:hover { background: rgba(167, 139, 250, 0.32); }
 .mbp .note { font-size: 11px; opacity: 0.75; text-align: center; }
 
 /* ---------- Setup wizard ---------- */
@@ -348,6 +350,8 @@ html.panel .mbp.pb-drop { animation: none; }
 .v2-badnames .what { min-width: 0; overflow-wrap: anywhere; }
 .v2-more, .v2-err, .v2-stuck { display: block; }
 .v2-restart { display: block; margin: 8px 0 2px; }
+.v2-news { display: flex; flex-direction: column; gap: 10px; margin: 10px 0 4px; max-height: 260px; overflow-y: auto; overflow-wrap: anywhere; }
+.v2-news b { display: block; }
 .v2-stuck + .v2-stuck { margin-top: 6px; }
 .v2-err { margin-top: 4px; color: var(--pb-red); }
 .bell-pop .clear-all { border: 0; background: none; color: var(--pb-violet-text); font-family: inherit; font-size: 12px; font-weight: 600; cursor: pointer; padding: 4px 6px; border-radius: 8px; }

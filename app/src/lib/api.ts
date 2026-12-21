@@ -60,6 +60,7 @@ export interface WinState {
   want_comfy: boolean;
   want_pytorch: boolean;
   use_wsl: boolean;
+  seen_version: string;
 }
 
 /** A program the PC Bridge helper can install on the PC. */
@@ -145,7 +146,7 @@ export const api = {
   pcModelDelete: (kind: "ollama" | "comfy", name: string) => invoke<{ ok: boolean; freed_bytes?: number }>("pc_model_delete", { kind, name }),
   diagnosticsMac: () => invoke<Check[]>("run_diagnostics_mac"),
   whatsNew: () =>
-    invoke<{ version: string; previous: string; refreshed: string[]; notes_url: string } | null>("whats_new"),
+    invoke<{ version: string; previous: string; refreshed: string[]; items: { title: string; text: string }[] } | null>("whats_new"),
   dismissWhatsNew: () => invoke<void>("dismiss_whats_new"),
   staleClaudeSessions: () => invoke<{ code: number; desktop: boolean }>("stale_claude_sessions"),
   badNames: () => invoke<BadName[]>("bad_names"),
@@ -179,8 +180,10 @@ export const api = {
   winConfigureWol: () => invoke<{ adapter: string; mac: string }>("win_configure_wol"),
   winPower: () => invoke<any>("win_power"),
   winSetAutostart: (enabled: boolean) => invoke<void>("win_set_autostart", { enabled }),
-  checkForUpdate: (install: boolean) =>
-    invoke<{ available: boolean; current: string; version?: string; waiting?: string }>("check_for_update", { install }),
+  checkForUpdate: () => invoke<{ available: boolean; current: string; version?: string }>("check_for_update"),
+  updateReady: () => invoke<string | null>("update_ready"),
+  /** False while the PC has work: the restart then follows by itself. */
+  restartToUpdate: () => invoke<boolean>("restart_to_update"),
   winRestartHelper: () => invoke<{ ok: boolean; version: string }>("win_restart_helper"),
   winSetLightLane: (enabled: boolean) => invoke<{ ok: boolean; version: string }>("win_set_light_lane", { enabled }),
   winSetIdleSleep: (enabled: boolean, minutes: number) =>

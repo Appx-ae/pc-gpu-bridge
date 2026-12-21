@@ -39,6 +39,11 @@ export function NoticeCard({ n }: { n: Notice }) {
           <button className="out-btn pb-press" onClick={n.action.run}>{n.action.label}</button>
         </div>
       )}
+      {n.done && (
+        <div>
+          <button className="out-btn pb-press" onClick={() => close(n.id)}>{n.done}</button>
+        </div>
+      )}
     </section>
   );
 }

@@ -42,7 +42,7 @@ function Sidebar({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
       <div className="lights-gap" data-tauri-drag-region />
       <div className="brand-row">
         <span className="brand" data-tauri-drag-region>PC Bridge</span>
-        {b.platform !== "windows" && <NoticeBell />}
+        <NoticeBell />
       </div>
       <nav aria-label="Sections" style={{ display: "contents" }}>
         {TABS.map(([id, label]) => (

@@ -5,6 +5,7 @@
 
 use bridge_core::config::BridgeConfig;
 use serde_json::Value;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tauri::image::Image;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
@@ -24,6 +25,10 @@ pub struct TrayItems {
     ram: MenuItem<Wry>,
     job: MenuItem<Wry>,
     pause: Option<CheckMenuItem<Wry>>,
+    menu: Menu<Wry>,
+    /// "Restart to update to X.Y.Z", at the top of the menu while an update waits.
+    update: MenuItem<Wry>,
+    update_shown: AtomicBool,
 }
 
 /// A 32x32 filled circle with a soft edge.
@@ -204,6 +209,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
     let gpu = disabled("gpu", "GPU: –")?;
     let ram = disabled("ram", "Free RAM: –")?;
     let job = disabled("job", "No job running")?;
+    let update = MenuItem::with_id(app, "update", "", true, None::<&str>)?;
     let open_jobs = MenuItem::with_id(app, "open_jobs", "Open job folder", true, None::<&str>)?;
     let open = MenuItem::with_id(app, "open", "Open PC Bridge", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit PC Bridge", true, None::<&str>)?;
@@ -254,6 +260,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
         })
         .on_menu_event(|app, event| match event.id.as_ref() {
             "open" => show_main(app),
+            "update" => crate::updates::restart_from_tray(app),
             "quit" => app.exit(0),
             "pause" => {
                 let mut cfg = BridgeConfig::load();
@@ -266,7 +273,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
         })
         .build(app)?;
 
-    app.manage(TrayItems { status, gpu, ram, job, pause });
+    app.manage(TrayItems { status, gpu, ram, job, pause, menu, update, update_shown: AtomicBool::new(false) });
     let handle = app.clone();
     std::thread::spawn(move || loop {
         let s = snapshot();
@@ -397,6 +404,23 @@ pub fn refresh_pause_item(app: &AppHandle, redirect_enabled: bool) {
             let _ = p.set_checked(!redirect_enabled);
         }
     }
+}
+
+/// Put the update line in the menu, or take it out when nothing waits.
+pub fn show_update(app: &AppHandle, version: Option<String>) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let Some(items) = handle.try_state::<TrayItems>() else { return };
+        if let Some(v) = &version {
+            let _ = items.update.set_text(format!("Restart to update to {v}"));
+        }
+        let was = items.update_shown.swap(version.is_some(), Ordering::Relaxed);
+        let _ = match (was, version.is_some()) {
+            (false, true) => items.menu.insert(&items.update, 0),
+            (true, false) => items.menu.remove(&items.update),
+            _ => Ok(()),
+        };
+    });
 }
 
 pub fn show_main(app: &AppHandle) {

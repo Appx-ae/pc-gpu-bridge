@@ -25,8 +25,6 @@ static WHATS_NEW: Mutex<Option<Value>> = Mutex::new(None);
 /// When Claude's setup last changed during this app run: sessions opened before it are stale.
 static CLAUDE_SETUP_AT: Mutex<Option<SystemTime>> = Mutex::new(None);
 
-const RELEASES: &str = "https://github.com/walidriachy/pc-gpu-bridge/releases/tag";
-
 fn client(cfg: &BridgeConfig) -> Option<AgentClient> {
     cfg.is_paired().then(|| AgentClient::new(cfg.base_url(), secrets::get_token()))
 }
@@ -478,6 +476,12 @@ const MAX_EXTRA_PCS: usize = 4;
 
 fn extra_client(pc: &ExtraPc) -> AgentClient {
     AgentClient::new(pc.base_url(), secrets::get_extra_token(&pc.id))
+}
+
+/// Every PC this Mac may have sent a job to, also the ones switched off for new jobs.
+pub fn all_clients(cfg: &BridgeConfig) -> Vec<AgentClient> {
+    let main = cfg.is_paired().then(|| AgentClient::new(cfg.base_url(), secrets::get_token()));
+    main.into_iter().chain(cfg.extra_pcs.iter().filter(|pc| !pc.host.is_empty()).map(extra_client)).collect()
 }
 
 /// The PC a job came from: the main PC for `None`/"main", else that extra PC.
@@ -1025,12 +1029,21 @@ pub fn after_update() {
         cc::refresh_installed(&user_home(), &home_dir().join("bin"), &exe, detect::SHIM_TOOLS).unwrap_or_default()
     };
     *CLAUDE_SETUP_AT.lock().unwrap() = Some(SystemTime::now());
+    set_news(&cfg.seen_version, refreshed);
+}
+
+/// Keep this version's news for the window.
+pub fn set_news(previous: &str, refreshed: Vec<String>) {
     *WHATS_NEW.lock().unwrap() = Some(json!({
-        "version": version,
-        "previous": cfg.seen_version,
+        "version": env!("CARGO_PKG_VERSION"),
+        "previous": previous,
         "refreshed": refreshed,
-        "notes_url": format!("{RELEASES}/v{version}"),
+        "items": crate::news::this_version(),
     }));
+}
+
+pub fn has_news() -> bool {
+    WHATS_NEW.lock().unwrap().is_some()
 }
 
 #[tauri::command]
@@ -1040,6 +1053,10 @@ pub fn whats_new() -> Value {
 
 #[tauri::command]
 pub fn dismiss_whats_new() -> Result<(), String> {
+    if cfg!(windows) {
+        *WHATS_NEW.lock().unwrap() = None;
+        return crate::win::news_read();
+    }
     let mut cfg = BridgeConfig::load();
     cfg.seen_version = env!("CARGO_PKG_VERSION").into();
     *WHATS_NEW.lock().unwrap() = None;

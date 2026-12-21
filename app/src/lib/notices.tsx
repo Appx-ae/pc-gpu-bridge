@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (c) 2026 walidriachy
 /**
- * Notices on the Status page (update, versions, open Claude sessions, folder copy, names Windows
+ * Notices on the Status page (an update that is ready, what is new after one, versions, open Claude sessions, folder copy, names Windows
  * refuses, a stuck copy, a copy service that isn't answering, a PC drive that is almost full, a PC graphics card that is too hot or out of memory during a job). Each one can be closed; closed ones move to the bell next to "PC Bridge"
  * in the sidebar, where they can be read again or put back. A notice whose content changes (a new version, a different number of
  * sessions) gets a new id, so it shows again.
@@ -12,6 +12,7 @@ import { copying, forHowLong, listKey, shownName, stuckKind, stuckReason, type B
 import { usePoll } from "./poll";
 import { healthWords, needsRestart, type Side, type SyncHealth } from "./synchealth";
 import { useBridge } from "./bridge";
+import { restartToUpdate, useUpdateReady } from "./update";
 import { driveLine, driveName, lowSpace, readDisk, size } from "./disk";
 import { gpuWarningText, readGpuWarnings } from "./gpuwarn";
 
@@ -21,8 +22,10 @@ export interface Notice {
   kicker: string;
   title: string;
   body: ReactNode;
-  /** A button or link under the text, e.g. "See what's new". */
+  /** A button or link under the text, e.g. "Open Settings". */
   action?: { label: string; run: () => void };
+  /** The words on a button that closes the notice, for one that is meant to be read once. */
+  done?: string;
 }
 
 /** Names listed in the notice; the rest are counted. */
@@ -65,17 +68,18 @@ function useIdList(key: string) {
   return [ids, update] as const;
 }
 
-/** Every notice that applies right now, built from the bridge's real state. Mac only. */
+/** Every notice that applies right now, built from the bridge's real state. On Windows only those about updates. */
 function useCurrentNotices(): Notice[] {
   const b = useBridge();
   const mac = b.platform !== "windows";
   const [macVersion, setMacVersion] = useState("");
   const [whatsNew, setWhatsNew] = useState<Awaited<ReturnType<typeof api.whatsNew>>>(null);
   useEffect(() => {
+    api.whatsNew().then(setWhatsNew).catch(() => setWhatsNew(null));
     if (!mac) return;
     api.appInfo().then((i) => setMacVersion(i.version)).catch(() => {});
-    api.whatsNew().then(setWhatsNew).catch(() => setWhatsNew(null));
   }, [mac]);
+  const updateReady = useUpdateReady();
   // Cheap: answers from the Mac's last background look (once an hour at most).
   const { data: badNames, reload: reloadBadNames } = usePoll(
     "bad-names",
@@ -89,7 +93,15 @@ function useCurrentNotices(): Notice[] {
   );
 
   const out: Notice[] = [];
-  if (!mac) return out;
+  if (updateReady) {
+    out.push({
+      id: `update-ready:${updateReady}`,
+      tone: "info",
+      kicker: "Update",
+      title: `PC Bridge ${updateReady} is ready`,
+      body: <RestartToUpdate version={updateReady} />,
+    });
+  }
   if (whatsNew) {
     out.push({
       id: `whatsnew:${whatsNew.version}`,
@@ -100,11 +112,20 @@ function useCurrentNotices(): Notice[] {
         <>
           PC Bridge updated itself{whatsNew.previous ? ` from ${whatsNew.previous}` : ""}.
           {whatsNew.refreshed.length > 0 ? ` Claude's setup was refreshed too (${whatsNew.refreshed.join(", ")}).` : ""}
+          <span className="v2-news">
+            {whatsNew.items.map((n, i) => (
+              <span key={i}>
+                {n.title && <b>{n.title}</b>}
+                {n.text}
+              </span>
+            ))}
+          </span>
         </>
       ),
-      action: { label: "See what's new", run: () => void import("@tauri-apps/plugin-opener").then((o) => o.openUrl(whatsNew.notes_url)) },
+      done: "Continue",
     });
   }
+  if (!mac) return out;
   if (b.reachable && b.pcVersion && macVersion && b.pcVersion !== macVersion) {
     out.push({
       id: `versions:${b.pcVersion}:${macVersion}`,
@@ -114,7 +135,7 @@ function useCurrentNotices(): Notice[] {
       body: (
         <>
           The PC has PC Bridge {b.pcVersion}, this Mac {macVersion}. Each one updates itself: it checks every hour and
-          waits until no job is running. To update the PC now, open PC Bridge there → Settings → Check for updates now.
+          waits until no job is running and its window is closed. To update the PC now, open PC Bridge there → Settings → Check for updates now.
         </>
       ),
     });
@@ -219,6 +240,22 @@ function useCurrentNotices(): Notice[] {
   return out;
 }
 
+/** The update notice's text and its restart button. */
+function RestartToUpdate({ version }: { version: string }) {
+  const [msg, setMsg] = useState("");
+  return (
+    <>
+      It takes a few seconds. When you close this window instead, PC Bridge updates by itself once no job is running.
+      <span className="v2-restart">
+        <button className="out-btn pb-press" onClick={() => void restartToUpdate().then(setMsg)}>
+          Restart to update to {version}
+        </button>
+      </span>
+      {msg && <span className="v2-more">{msg}</span>}
+    </>
+  );
+}
+
 /** The copy service notice's text and its restart button (it only ever restarts on a click). */
 function RestartSync({ side, text, button }: { side: Side; text: string; button: string }) {
   const [busy, setBusy] = useState(false);
@@ -306,7 +343,13 @@ export function NoticesProvider({ children }: { children: ReactNode }) {
   const current = useCurrentNotices();
   const [closedIds, setClosed] = useIdList(CLOSED_KEY);
   const [clearedIds, setCleared] = useIdList(CLEARED_KEY);
-  const close = useCallback((id: string) => setClosed((ids) => (ids.includes(id) ? ids : [...ids, id])), [setClosed]);
+  const close = useCallback(
+    (id: string) => {
+      if (id.startsWith("whatsnew:")) api.dismissWhatsNew().catch(() => {}); // read: not shown after the next start
+      setClosed((ids) => (ids.includes(id) ? ids : [...ids, id]));
+    },
+    [setClosed],
+  );
   const reopen = useCallback((id: string) => setClosed((ids) => ids.filter((x) => x !== id)), [setClosed]);
   const clear = useCallback(
     (id: string) => {

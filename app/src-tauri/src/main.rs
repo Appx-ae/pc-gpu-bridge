@@ -4,6 +4,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod mac;
+mod news;
 mod state;
 mod tray;
 mod updates;
@@ -67,6 +68,7 @@ fn run_gui(minimized: bool) {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| tray::show_main(app)))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(
@@ -77,6 +79,11 @@ fn run_gui(minimized: bool) {
         .setup(move |app| {
             // Mac release builds: run from /Applications so updates work (may restart from there).
             mac::heal_install_location(app.handle(), minimized);
+            let memory = news::Memory::load(bridge_core::config::home_dir().join("updates.json"));
+            // An update that restarted the app by itself leaves the window closed.
+            let minimized = memory.take_reopen().map_or(minimized, |open| !open);
+            app.manage(memory);
+            app.manage(updates::Updates::default());
             tray::build(app.handle())?;
             updates::spawn_auto_update(app.handle().clone());
             if cfg!(target_os = "macos") {
@@ -96,8 +103,12 @@ fn run_gui(minimized: bool) {
                 }
             }
             if cfg!(windows) {
+                win::after_update();
                 win::spawn_watchdog(app.handle().clone(), app_state.clone());
             } else {
+                // Before the threads below: they save the settings too, and one of them could undo
+                // what this one remembers.
+                mac::after_update();
                 // Restart this Mac's private Syncthing if folders were shared before.
                 let st = app_state.clone();
                 std::thread::spawn(move || {
@@ -127,7 +138,6 @@ fn run_gui(minimized: bool) {
                 std::thread::spawn(mac::claim_device_once);
                 std::thread::spawn(mac::copy_watch_loop);
                 std::thread::spawn(mac::sync_health_loop);
-                mac::after_update();
                 // Keep Tailscale open and connected once this Mac is paired.
                 std::thread::spawn(|| loop {
                     if !BridgeConfig::load().pc_host.is_empty() {
@@ -135,6 +145,9 @@ fn run_gui(minimized: bool) {
                     }
                     std::thread::sleep(std::time::Duration::from_secs(60));
                 });
+            }
+            if minimized {
+                updates::say_updated(app.handle());
             }
             Ok(())
         })
@@ -199,6 +212,8 @@ fn run_gui(minimized: bool) {
             win::win_restart_helper,
             win::win_set_light_lane,
             updates::check_for_update,
+            updates::update_ready,
+            updates::restart_to_update,
             win::win_check_gpu,
             win::win_check_tool,
             win::win_install,
