@@ -1,21 +1,45 @@
 name: Release
 
 # Push a tag like v0.1.0 to build both installers and attach them to a GitHub release.
+# Run it by hand without a tag to build and check everything, Apple's check included, without
+# publishing anything: the files are then attached to the run.
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing tag to (re)build, e.g. v0.1.0"
-        required: true
+        description: "Leave empty for a test build. An existing tag, e.g. v0.1.0, replaces that public release's files"
+        required: false
 
 permissions:
   contents: write
 
 jobs:
+  # The release stays a draft until both installers are built and checked, so people never see one
+  # without the Mac or the Windows download.
+  prepare:
+    name: Draft release
+    if: startsWith(github.ref, 'refs/tags/v') || github.event.inputs.tag != ''
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.TAG }}
+      - name: Create the draft (if there is no release yet)
+        run: |
+          set -euo pipefail
+          gh release view "$TAG" >/dev/null 2>&1 || \
+            gh release create "$TAG" --draft --verify-tag --title "PC Bridge $TAG" --notes-file .github/release-notes.md
+
   build:
     name: ${{ matrix.name }}
+    needs: prepare
+    # A test build has no release to prepare.
+    if: ${{ !cancelled() && (needs.prepare.result == 'success' || needs.prepare.result == 'skipped') }}
     runs-on: ${{ matrix.os }}
     permissions:
       contents: write
@@ -32,12 +56,13 @@ jobs:
             name: Windows installer (PC Bridge Setup.exe)
             bundles: nsis
     env:
-      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+      # Empty in a test build: nothing is published.
+      TAG: ${{ github.event.inputs.tag || (startsWith(github.ref, 'refs/tags/v') && github.ref_name) || '' }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ env.TAG }}
+          ref: ${{ env.TAG || github.ref }}
       - uses: actions/setup-node@v5
         with:
           node-version: 20
@@ -54,6 +79,18 @@ jobs:
           python scripts/write_build_stamp.py --fingerprint $FP --format py --out agent/pcbridge_agent/_build.py $L
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - name: Apple signing (Developer ID certificate and notarization key)
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          REQUIRE_SIGNING: ${{ env.TAG != '' && '1' || '' }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: bash .github/scripts/mac_signing_setup.sh
       - name: Build (signed for automatic updates)
         working-directory: app
         shell: bash
@@ -66,11 +103,16 @@ jobs:
             exit 1
           fi
           npm ci
-          npx tauri build --bundles ${{ matrix.bundles }}
-      # tauri.conf.json → bundle.macOS.signingIdentity "-" makes Tauri sign the app "ad-hoc" (no paid
-      # certificate) before it packs the .dmg and the update file. Without a full signature macOS says
-      # "PC Bridge is damaged and can't be opened" instead of offering "Open Anyway".
-      - name: Check the Mac app is properly signed
+          npx tauri build --bundles ${{ matrix.bundles }} ${MAC_SIGN_CONFIG:-}
+      - name: Have Apple check the disk image
+        if: runner.os == 'macOS' && env.MAC_SIGNING == '1'
+        shell: bash
+        run: bash .github/scripts/mac_notarize_dmg.sh
+      # The app, the one inside the update file and the one inside the disk image must each carry the
+      # Developer ID signature and Apple's approval, or this stops before anything is published.
+      # (A test build without the Apple secrets only has the ad-hoc signature from tauri.conf.json.
+      # That one must still be complete, or macOS says "PC Bridge is damaged and can't be opened".)
+      - name: Check macOS accepts the app
         if: runner.os == 'macOS'
         shell: bash
         run: |
@@ -84,6 +126,15 @@ jobs:
             if echo "$info" | grep -q "linker-signed"; then
               echo "::error::$1 only has the compiler's temporary signature; macOS would call it damaged."
               exit 1
+            fi
+            if [ "${MAC_SIGNING:-}" = "1" ]; then
+              xcrun stapler validate "$1"
+              verdict=$(spctl --assess --type execute -vv "$1" 2>&1 || true)
+              echo "$verdict"
+              if [[ "$verdict" != *"source=Notarized Developer ID"* ]]; then
+                echo "::error::macOS would still warn about $1."
+                exit 1
+              fi
             fi
           }
           check "$B/macos/PC Bridge.app"
@@ -111,16 +162,24 @@ jobs:
             cp "$(ls $B/nsis/*-setup.exe.sig | head -n1)" out/PC.Bridge.Setup.exe.sig
           fi
           ls -la out
+      - name: Keep the files of a test build
+        if: env.TAG == ''
+        uses: actions/upload-artifact@v6
+        with:
+          name: test-build-${{ runner.os }}
+          path: out/*
+          if-no-files-found: error
+          retention-days: 7
       - name: Prove where the files came from (build provenance)
+        if: env.TAG != ''
         uses: actions/attest-build-provenance@v2
         with:
           subject-path: out/*
-      - name: Create release (if needed) and upload
+      - name: Upload to the draft release
+        if: env.TAG != ''
         shell: bash
         run: |
           set -euo pipefail
-          gh release view "$TAG" >/dev/null 2>&1 || \
-            gh release create "$TAG" --title "PC Bridge $TAG" --notes-file .github/release-notes.md || true
           # GitHub turns spaces in asset file names into dots; the label keeps the readable name.
           for f in out/*; do
             name=$(basename "$f")
@@ -128,8 +187,9 @@ jobs:
           done
 
   updater-manifest:
-    name: Publish latest.json (automatic updates)
+    name: Publish the release and latest.json (automatic updates)
     needs: build
+    if: ${{ !cancelled() && needs.build.result == 'success' && (startsWith(github.ref, 'refs/tags/v') || github.event.inputs.tag != '') }}
     runs-on: ubuntu-latest
     env:
       TAG: ${{ github.event.inputs.tag || github.ref_name }}
@@ -154,3 +214,5 @@ jobs:
           (cd all && sha256sum * > ../SHA256SUMS.txt)
           cat SHA256SUMS.txt
           gh release upload "$TAG" SHA256SUMS.txt --clobber
+      - name: Publish the draft
+        run: gh release edit "$TAG" --draft=false

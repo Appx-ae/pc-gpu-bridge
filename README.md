@@ -101,7 +101,7 @@ More diagrams: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) covers the life of a
    *GitHub may save these as `PC.Bridge.Setup.exe` and `PC.Bridge.dmg`; they're the same files.*
 
 2. **PC:** run the installer. If you see *"Windows protected your PC"*, click **More info → Run anyway**. Then follow the 9-step wizard. It ends by showing a **6-digit code**.
-3. **Mac:** drag the app to Applications and open it from there. The first time, macOS says it can't check the app: click **Done**, then go to **System Settings → Privacy & Security** and click **Open Anyway**. Follow the 8-step wizard and type the code.
+3. **Mac:** drag the app to Applications and open it from there. The first time, macOS asks whether to open an app from the internet: click **Open**. Follow the 8-step wizard and type the code.
 4. Restart Claude Desktop. **Done:** just ask Claude to do heavy things.
 
 Full walkthrough, with what every step does and how to fix any ❌: **[docs/GUIDE.md](docs/GUIDE.md)**
@@ -135,7 +135,7 @@ These are the choices this build makes. Each one is something you can change lat
 5. **Files move with Syncthing**, which the app configures for the folders you choose. A file named in a command is also pushed directly if it hasn't synced yet.
 6. **One job at a time** on the PC by default, first come, first served. That avoids running out of VRAM.
 7. **The worker Claude** uses your own Claude login on the PC, and its edits are limited to `PCBridge\worker`. This step is optional.
-8. **The apps aren't signed with a paid certificate** (that costs a yearly fee), so macOS and Windows warn the first time. The Mac app has a free "ad-hoc" signature, so macOS offers **Open Anyway** instead of calling it damaged. The guide shows the one-time click.
+8. **The Mac app is signed and checked by Apple**, so it opens without a warning. The Windows app isn't signed (that costs a yearly fee), so Windows warns the first time. The guide shows the one-time click.
 9. **No admin rights day to day.** Windows asks for admin once, during setup, for Wake-on-LAN and power settings. The agent is a normal process that starts with Windows, not a service.
 10. **Node and Docker offload is opt-in per project** with a `.pcbridge` file, because their dependencies must also be installed on the PC.
 11. **Housekeeping:** job folders are deleted after 14 days and the result cache is capped at 20 GB.
@@ -211,7 +211,7 @@ timeline
   v0.1.15 : PC setup no longer says winget is missing when FFmpeg is installed
   v0.1.16 : The PC stays reachable when Tailscale starts late or restarts
   v0.1.17 : Says when an update is ready : What's new inside the app
-  v0.2 : Background jobs : Live progress and log viewer : Better estimates : Learned RAM/VRAM : Signed and notarised builds
+  v0.2 : Background jobs : Live progress and log viewer : Better estimates : Learned RAM/VRAM : Signed Windows app
   v0.3 : Several PCs / GPUs : Linux PC agent : Wake via Tailscale relay when away from home
 ```
 
@@ -231,7 +231,7 @@ See [SECURITY.md](SECURITY.md) for the full model and how to report a vulnerabil
 The only official PC Bridge is the one on [this project's releases page](https://github.com/walidriachy/pc-gpu-bridge/releases). It's free. If you paid for PC Bridge, you were sold a copy.
 
 To check a download, either:
-- run `gh attestation verify "<downloaded file>" --repo walidriachy/pc-gpu-bridge` (needs the [GitHub CLI](https://cli.github.com)); it confirms the file was built from this repository by its own release workflow, or
+- run `gh attestation verify "<downloaded file>" --repo Appx-ae/pc-gpu-bridge` (needs the [GitHub CLI](https://cli.github.com)); it confirms the file was built from this repository by its own release workflow, or
 - compare its SHA-256 checksum with `SHA256SUMS.txt` on the same release page (`shasum -a 256 "<file>"` on Mac, `certutil -hashfile "<file>" SHA256` on Windows).
 
 The app's **Settings → About** shows its build (commit and date) and links back here.

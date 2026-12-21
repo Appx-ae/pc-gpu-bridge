@@ -64,7 +64,7 @@ On the Mac, release builds check where they're running from as the very first st
 | A hidden copy with nothing in Applications, or Downloads, the opened `.dmg`… | Shows "PC Bridge needs to be in your Applications folder" with an **Open Applications folder** button |
 | Any other copy in `/Applications` or `~/Applications` | Nothing |
 
-Release builds are signed ad-hoc (`bundle.macOS.signingIdentity: "-"` in `tauri.conf.json`), before the `.dmg` and the update `.app.tar.gz` are made. The release workflow runs `codesign --verify --deep --strict` on the built app, the app inside the update file and the app inside the `.dmg`, and fails if any of them only has the compiler's temporary "linker-signed" signature (the cause of 0.1.2's "damaged" message).
+Release builds are signed with an Apple Developer ID and the hardened runtime, and notarized by Apple, before the `.dmg` and the update `.app.tar.gz` are made (`.github/scripts/mac_signing_setup.sh`). The `.dmg` is then signed and notarized too (`mac_notarize_dmg.sh`). The release workflow runs `codesign`, `stapler validate` and Gatekeeper's own check (`spctl`) on the built app, the app inside the update file and the app inside the `.dmg`, and publishes nothing unless all three are accepted as "Notarized Developer ID". Builds without the Apple secrets (your own Mac, CI, forks) are signed ad-hoc (`bundle.macOS.signingIdentity: "-"` in `tauri.conf.json`). An app with only the compiler's temporary "linker-signed" signature fails the check: it caused 0.1.2's "damaged" message.
 
 ## Life of a job
 

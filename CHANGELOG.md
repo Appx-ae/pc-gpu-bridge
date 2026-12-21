@@ -4,6 +4,9 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+### Changed
+- **Mac: signed and checked by Apple.** PC Bridge for Mac is now signed with an Apple Developer ID and checked by Apple, so it opens from Applications with a normal **Open** question. No more "Open Anyway" in System Settings. The app you already have updates itself as before.
+
 ## [0.1.17] — 2026-12-21
 
 ### Added

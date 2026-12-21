@@ -28,9 +28,9 @@ This guide takes you from nothing to "Claude uses my PC's graphics card" in abou
 
 ---
 
-## Part 2 — Opening an app that isn't "signed"
+## Part 2 — Opening PC Bridge the first time
 
-PC Bridge isn't signed with a paid Apple or Microsoft certificate, so both systems warn you the first time. This is expected, and you only do it once.
+The Mac app is signed and checked by Apple. The Windows app isn't signed with a paid Microsoft certificate, so Windows warns you the first time. This is expected, and you only do it once.
 
 ### On Windows ("Windows protected your PC")
 
@@ -39,25 +39,22 @@ PC Bridge isn't signed with a paid Apple or Microsoft certificate, so both syste
 3. Click **Run anyway**.
 4. The installer finishes by itself. It installs only for your user and doesn't need admin rights. PC Bridge opens when it's done.
 
-### On the Mac ("Apple could not verify PC Bridge")
+### On the Mac
 
 1. Double-click **PC Bridge.dmg**, then drag **PC Bridge** onto the **Applications** folder.
 2. Open **Applications** and double-click **PC Bridge**. Always open it from **Applications**, not from the window that opened with the download.
-3. macOS says it **can't check** PC Bridge (*"Apple could not verify…"* or *"…can't be opened because Apple cannot check it"*). Click **Done** or **OK**. Don't click **Move to Trash**.
-4. Open **System Settings → Privacy & Security**.
-5. Scroll down. You'll see *"PC Bridge was blocked…"*. Click **Open Anyway**.
-6. Confirm with your password or Touch ID, then click **Open Anyway** once more if asked.
-
-On macOS 14 (Sonoma) and older you can also **right-click** (or Control-click) **PC Bridge** in Applications, choose **Open**, then click **Open** again.
+3. macOS says PC Bridge was downloaded from the internet and asks if you want to open it. Click **Open**.
 
 You only do this once. Updates install by themselves after that.
+
+If macOS says *"Apple could not verify…"* instead, you have an older download (0.1.17 or before). Download the newest **PC Bridge.dmg** (Part 1) and drag it onto **Applications** again.
 
 #### "PC Bridge is damaged and can't be opened" (version 0.1.2)
 
 The Mac download of version **0.1.2** was missing part of its signature, so macOS calls it "damaged". Nothing is actually broken, and you don't need Terminal to fix it.
 
-* **Best fix:** download the newest **PC Bridge.dmg** (0.1.3 or newer, Part 1). Drag PC Bridge onto **Applications** and choose **Replace** if asked. Then follow the steps above. You'll get the normal "Open Anyway" message instead of "damaged".
-* **If you already opened 0.1.2 anyway** (through **System Settings → Privacy & Security → Open Anyway**), macOS may be running it from a hidden temporary copy, and then it can't update itself. Install 0.1.3 once as described above. From 0.1.3, PC Bridge checks where it's running from when it starts. If macOS started it from a hidden copy, it moves itself back to **Applications** and restarts once, so updates keep working.
+* **Best fix:** download the newest **PC Bridge.dmg** (0.1.3 or newer, Part 1). Drag PC Bridge onto **Applications** and choose **Replace** if asked. Then follow the steps above.
+* **If you already opened 0.1.2 anyway**, macOS may be running it from a hidden temporary copy, and then it can't update itself. Install 0.1.3 once as described above. From 0.1.3, PC Bridge checks where it's running from when it starts. If macOS started it from a hidden copy, it moves itself back to **Applications** and restarts once, so updates keep working.
 * If PC Bridge says **"PC Bridge needs to be in your Applications folder"**, quit it (menu bar dot → **Quit PC Bridge**), drag it onto **Applications**, and open it from there.
 
 ---
