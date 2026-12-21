@@ -1,3 +1,13 @@
+## What's New in PC Bridge v0.1.18
+
+### Highlights
+- **Signed and checked by Apple:** PC Bridge for Mac opens from Applications with a normal Open question. No more "Open Anyway" in System Settings.
+
+### Fixes & Polish
+- **Checking a download:** The command that proves your copy is the real one works again.
+
+---
+
 ## Download
 
 | Computer | File | What to do |

@@ -6,7 +6,8 @@ set -euo pipefail
 PY=${PYTHON:-agent/.venv/bin/python}
 ROOT=$(mktemp -d); ROOT=$(cd "$ROOT" && pwd -P)
 LOG="$ROOT/../pcbridge-agent-e2e.log"
-"$PY" -m pcbridge_agent --root "$ROOT" --port 18765 --host 127.0.0.1 >"$LOG" 2>&1 &
+# The agent stands in for a PC, where "python" is a command. A Mac only has "python3": use this Python's folder.
+PATH="$(cd "$(dirname "$PY")" && pwd):$PATH" "$PY" -m pcbridge_agent --root "$ROOT" --port 18765 --host 127.0.0.1 >"$LOG" 2>&1 &
 APID=$!
 trap 'kill $APID 2>/dev/null || true' EXIT
 for _ in $(seq 1 40); do curl -sf http://127.0.0.1:18765/health >/dev/null && break; sleep 1; done

@@ -73,7 +73,7 @@ Every source file starts with two lines naming the license and the copyright hol
 
 ## Releasing (maintainers)
 
-1. Move the *Unreleased* changelog entries under the new version, and bump `version` in `app/package.json`, `app/src-tauri/tauri.conf.json` and the `Cargo.toml` files.
+1. Move the *Unreleased* changelog entries under the new version, write the same news at the top of `.github/release-notes.md`, and bump `version` in `app/package.json`, `app/src-tauri/tauri.conf.json` and the `Cargo.toml` files.
 2. Commit, then `git tag vX.Y.Z && git push --tags`. The release workflow builds and uploads both installers, the signed update files and `latest.json`. The release stays a draft until both installers are built and checked. The installed apps pick the new version up by themselves.
 
 To try a build before releasing, run the workflow by hand (Actions → Release → Run workflow) and leave the tag empty. It signs, checks and builds everything the same way, publishes nothing, and attaches the files to the run.

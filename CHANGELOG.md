@@ -4,6 +4,8 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.1.18] — 2026-12-21
+
 ### Changed
 - **Mac: signed and checked by Apple.** PC Bridge for Mac is now signed with an Apple Developer ID and checked by Apple, so it opens from Applications with a normal **Open** question. No more "Open Anyway" in System Settings. The app you already have updates itself as before.
 
@@ -235,7 +237,8 @@ First public release.
 - The Tailscale check on the Mac reported "not connected" when the app was opened from Finder. The Tailscale CLI needs `TAILSCALE_BE_CLI=1` when there's no terminal.
 - Mac paths are now always built with `/`, including in the Windows build of the shared core.
 
-[Unreleased]: https://github.com/walidriachy/pc-gpu-bridge/compare/v0.1.17...HEAD
+[Unreleased]: https://github.com/walidriachy/pc-gpu-bridge/compare/v0.1.18...HEAD
+[0.1.18]: https://github.com/walidriachy/pc-gpu-bridge/compare/v0.1.17...v0.1.18
 [0.1.17]: https://github.com/walidriachy/pc-gpu-bridge/compare/v0.1.16...v0.1.17
 [0.1.16]: https://github.com/walidriachy/pc-gpu-bridge/compare/v0.1.15...v0.1.16
 [0.1.15]: https://github.com/walidriachy/pc-gpu-bridge/compare/v0.1.14...v0.1.15

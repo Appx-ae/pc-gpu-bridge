@@ -32,6 +32,9 @@ jobs:
       - name: Create the draft (if there is no release yet)
         run: |
           set -euo pipefail
+          if [ "$GITHUB_REF" = "refs/tags/$TAG" ] && ! grep -qxF "## What's New in PC Bridge $TAG" .github/release-notes.md; then
+            echo "::error::.github/release-notes.md is for another version. Write what's new in $TAG first."; exit 1
+          fi
           gh release view "$TAG" >/dev/null 2>&1 || \
             gh release create "$TAG" --draft --verify-tag --title "PC Bridge $TAG" --notes-file .github/release-notes.md
 
