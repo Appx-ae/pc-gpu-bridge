@@ -4,6 +4,8 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.1.17] — 2026-12-21
+
 ### Added
 - **What's new, in the app.** After an update, the notice on Status shows what changed, on the Mac and now on the PC too. Continue closes it for good.
 - **Restart to update.** When an update is ready while the window is open, PC Bridge says so once. The button is on Status, in Settings and in the menu bar or tray.
@@ -230,7 +232,8 @@ First public release.
 - The Tailscale check on the Mac reported "not connected" when the app was opened from Finder. The Tailscale CLI needs `TAILSCALE_BE_CLI=1` when there's no terminal.
 - Mac paths are now always built with `/`, including in the Windows build of the shared core.
 
-[Unreleased]: https://github.com/walidriachy/pc-gpu-bridge/compare/v0.1.16...HEAD
+[Unreleased]: https://github.com/walidriachy/pc-gpu-bridge/compare/v0.1.17...HEAD
+[0.1.17]: https://github.com/walidriachy/pc-gpu-bridge/compare/v0.1.16...v0.1.17
 [0.1.16]: https://github.com/walidriachy/pc-gpu-bridge/compare/v0.1.15...v0.1.16
 [0.1.15]: https://github.com/walidriachy/pc-gpu-bridge/compare/v0.1.14...v0.1.15
 [0.1.14]: https://github.com/walidriachy/pc-gpu-bridge/compare/v0.1.13...v0.1.14

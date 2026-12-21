@@ -210,6 +210,7 @@ timeline
   v0.1.14 : 120 Hz motion : Finder actions : Previews : Run later : PC storage and models : GPU warnings : Several PCs
   v0.1.15 : PC setup no longer says winget is missing when FFmpeg is installed
   v0.1.16 : The PC stays reachable when Tailscale starts late or restarts
+  v0.1.17 : Says when an update is ready : What's new inside the app
   v0.2 : Background jobs : Live progress and log viewer : Better estimates : Learned RAM/VRAM : Signed and notarised builds
   v0.3 : Several PCs / GPUs : Linux PC agent : Wake via Tailscale relay when away from home
 ```
