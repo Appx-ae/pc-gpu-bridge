@@ -2,6 +2,7 @@
 // Copyright (c) 2026 walidriachy
 //! Blocking HTTP client for the PC agent (used by the app, the shims and the MCP server).
 
+use crate::filesync::PcFiles;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader};
@@ -351,6 +352,57 @@ impl AgentClient {
         Ok(Some(missing))
     }
 
+    /// Every file the PC has in a folder. `Ok(None)` when the PC's helper is older than 0.1.19 and
+    /// can't tell.
+    pub fn list_files(&self, rel: &str, skip: &[&str]) -> Result<Option<PcFiles>> {
+        let r = self
+            .req(reqwest::Method::POST, "/files/list")
+            .timeout(Duration::from_secs(60))
+            .json(&json!({"path": rel, "skip": skip}))
+            .send()
+            .map_err(map_err)?;
+        if matches!(r.status().as_u16(), 404 | 405) {
+            return Ok(None);
+        }
+        #[derive(Deserialize)]
+        struct Listing {
+            files: Vec<(String, u64, f64)>,
+            complete: bool,
+            now: f64,
+        }
+        let l: Listing = Self::check(r)?.json().map_err(|e| ClientError::Other(e.to_string()))?;
+        let here = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs_f64())
+            .unwrap_or(l.now);
+        Ok(Some(PcFiles {
+            files: l.files.into_iter().map(|(p, size, mtime)| (format!("{rel}/{p}"), (size, mtime))).collect(),
+            complete: l.complete,
+            clock_ahead: l.now - here,
+        }))
+    }
+
+    /// Which of these files (path, the Mac's modified time, SHA-256) have other contents on the PC.
+    pub fn verify_files(&self, files: &[(String, f64, String)]) -> Result<Vec<String>> {
+        let body = json!({"files": files.iter()
+            .map(|(p, t, h)| json!({"path": p, "mtime": t, "sha256": h})).collect::<Vec<_>>()});
+        let r = self
+            .req(reqwest::Method::POST, "/files/verify")
+            .timeout(Duration::from_secs(15 * 60)) // it reads them all, and they can be big videos
+            .json(&body)
+            .send()
+            .map_err(map_err)?;
+        let v: Value = Self::check(r)?.json().map_err(|e| ClientError::Other(e.to_string()))?;
+        Ok(v["different"].as_array().into_iter().flatten().filter_map(|p| p.as_str().map(String::from)).collect())
+    }
+
+    /// Take away files (path, size, modified time there) that were deleted on the Mac. The PC keeps
+    /// them in the shared folder's `.stversions` for 14 days, and leaves any that changed since.
+    pub fn remove_files(&self, files: &[(String, u64, f64)]) -> Result<Value> {
+        let list: Vec<Value> = files.iter().map(|(p, s, t)| json!({"path": p, "size": s, "mtime": t})).collect();
+        self.post_json("/files/remove", &json!({ "files": list }))
+    }
+
     /// Keep the PC awake for `minutes` more, even when idle (capped at 2 hours by the PC).
     pub fn keep_awake(&self, minutes: f64) -> Result<Value> {
         self.post_json("/keep-awake", &json!({"minutes": minutes}))
@@ -371,7 +423,9 @@ impl AgentClient {
         Self::check(r)?.json().map_err(|e| ClientError::Other(e.to_string()))
     }
 
-    pub fn pull_file(&self, rel: &str, local: &Path) -> Result<u64> {
+    /// Bring a file back. `mtime`: its modified time on the PC, which the copy gets too, so both
+    /// computers see the same file rather than two versions of it.
+    pub fn pull_file(&self, rel: &str, local: &Path, mtime: Option<f64>) -> Result<u64> {
         let r = self.req(reqwest::Method::GET, "/files/pull").query(&[("path", rel)]).send().map_err(map_err)?;
         let mut r = Self::check(r)?;
         if let Some(d) = local.parent() {
@@ -389,6 +443,9 @@ impl AgentClient {
                 return Err(map_err(e));
             }
         };
+        if let Some(t) = mtime.and_then(|t| Duration::try_from_secs_f64(t).ok()) {
+            let _ = f.set_modified(std::time::UNIX_EPOCH + t);
+        }
         drop(f);
         std::fs::rename(&tmp, local).map_err(|e| ClientError::Other(e.to_string()))?;
         Ok(n)

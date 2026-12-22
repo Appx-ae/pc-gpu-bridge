@@ -4,6 +4,11 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+### Fixed
+- **A job could run an old version of a file you just edited.** Before a job, PC Bridge only compared file sizes, so an edit that kept the size (one digit, say) wasn't sent. It now compares the time too, and the contents when only the time differs. Results coming back to the Mac are checked the same way.
+- **An old saved result could be reused after an edit.** Running the same script again returned the saved result even when a file it imports had changed. Scripts, Blender scenes, numbered frames and file lists now always run again.
+- **Deleted files came back, and new results became `*.sync-conflict-*` copies.** Files you delete on the Mac are now removed from the PC before the job starts (they stay in the PC folder's `.stversions` for 14 days), so the deletion can't collide with the new files.
+
 ## [0.1.18] — 2026-12-21
 
 ### Changed

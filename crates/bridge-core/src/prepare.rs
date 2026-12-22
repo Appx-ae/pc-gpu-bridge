@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 /// Folders a job's folder scan skips: never synced (see `syncthing::IGNORES`), or Syncthing's own.
-const SKIP_DIRS: &[&str] = &[
+pub const SKIP_DIRS: &[&str] = &[
     "node_modules",
     ".next",
     ".venv",
@@ -59,6 +59,22 @@ pub struct LocalFile {
     pub path: PathBuf,
     pub size: u64,
     pub mtime: Option<f64>,
+    /// When it last changed on this Mac in any way: also set when an older file is moved in.
+    pub changed: f64,
+}
+
+impl LocalFile {
+    pub fn new(path: PathBuf, meta: &std::fs::Metadata) -> Self {
+        let mtime = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs_f64());
+        #[cfg(unix)]
+        let moved = {
+            use std::os::unix::fs::MetadataExt;
+            meta.ctime() as f64 + meta.ctime_nsec() as f64 / 1e9
+        };
+        #[cfg(not(unix))]
+        let moved = 0.0;
+        Self { path, size: meta.len(), mtime, changed: mtime.unwrap_or(0.0).max(moved) }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -139,12 +155,21 @@ pub fn scan_folder(dir: &Path) -> FolderScan {
                 scan.mac_only_program = if windows { None } else { mac };
                 return scan;
             }
-            let mtime = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs_f64());
-            scan.files.push(LocalFile { path: e.path(), size: meta.len(), mtime });
+            scan.files.push(LocalFile::new(e.path(), &meta));
         }
     }
     scan.mac_only_program = if windows { None } else { mac };
     scan
+}
+
+/// Whether the PC may answer with the saved result of the same command. Only when the files the
+/// command names decide the result: a script also reads files it doesn't name (what it imports, its
+/// data), and so do Blender scenes, numbered frames (`frame_%04d.png`) and file lists.
+pub fn reusable(tool: &str, argv: &[String]) -> bool {
+    let t = tool.to_ascii_lowercase();
+    !runs_project_code(tool, argv)
+        && t.trim_end_matches(".exe") != "blender"
+        && !argv.iter().any(|a| a == "concat" || a.starts_with("concat:") || a.contains('%') || a.contains('*'))
 }
 
 /// Programs that run the project's own code (as opposed to ffmpeg, blender …, which don't care
@@ -306,6 +331,17 @@ pub fn human_bytes(b: u64) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn saved_results_only_when_the_named_files_decide_it() {
+        let ok = |t: &str, a: &str| reusable(t, &a.split(' ').map(String::from).collect::<Vec<_>>());
+        assert!(ok("ffmpeg", "-i in.mov -c:v libx264 out.mp4"));
+        assert!(!ok("python3", "render.py"));
+        assert!(!ok("node", "build.js"));
+        assert!(!ok("blender", "-b scene.blend -a"));
+        assert!(!ok("ffmpeg", "-i frames/%04d.png -i voice.wav out.mp4"));
+        assert!(!ok("ffmpeg", "-f concat -i list.txt out.mp4"));
+    }
+
     #[test]
     fn skips_build_leftovers_like_syncthing() {
         use std::path::Path;

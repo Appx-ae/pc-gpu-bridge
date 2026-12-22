@@ -19,6 +19,7 @@ import urllib.parse
 import urllib.request
 import uuid
 from collections import OrderedDict
+from collections.abc import Iterable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -29,6 +30,7 @@ from pydantic import BaseModel, Field
 
 from . import __fingerprint__, __home__, __license__, __version__, programs
 from . import disk as disk_mod
+from . import files as files_mod
 from . import models as models_mod
 from . import power as power_mod
 from . import syncthing as syncthing_mod
@@ -58,6 +60,7 @@ DISK_S = 60.0
 DISK_SIZES_S = 10 * 60.0
 MODELS_S = 10 * 60.0  # the AI model list is looked at again when older than this (and asked for)
 SYNC_PING_TIMEOUT_S = 15.0  # longer than the Mac's 5 s "slow" mark, so slow can be told from down
+SYNC_NOW_S = 4.0  # longest a finished job waits for Syncthing to look at its files (it may be busy)
 COMFY_URL = "http://127.0.0.1:8188"
 COMFY_POLL_S = 1.0
 COMFY_STOP_WAIT_S = 30.0  # after a timeout or cancel, how long to wait for ComfyUI to let go of the GPU
@@ -73,6 +76,31 @@ class FileEntry(BaseModel):
 class FilesCheckRequest(BaseModel):
     # Relative to the PC root, like every other path the Mac sends.
     files: list[FileEntry] = Field(default_factory=list, max_length=200_000)
+
+
+class FilesListRequest(BaseModel):
+    path: str
+    skip: list[str] = Field(default_factory=list, max_length=200)  # folder names left out
+
+
+class FileContents(BaseModel):
+    path: str
+    mtime: float
+    sha256: str
+
+
+class FilesVerifyRequest(BaseModel):
+    files: list[FileContents] = Field(default_factory=list, max_length=100_000)
+
+
+class FileSeen(BaseModel):
+    path: str
+    size: int
+    mtime: float
+
+
+class FilesRemoveRequest(BaseModel):
+    files: list[FileSeen] = Field(default_factory=list, max_length=100_000)
 
 
 class InstallRequest(BaseModel):
@@ -256,7 +284,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # AI models on the PC: built in a worker thread, cached, never on the /status path.
     models: dict[str, Any] = {"report": None, "at": -math.inf, "task": None, "dir": None}
 
+    def sync_now(files: Iterable[Path]) -> None:
+        """Have Syncthing look at these files at once, so it knows about finished files (and removed
+        ones) before the Mac changes them again. Left to its watcher, that can be a minute later, and
+        both computers changing the same file in between is what makes conflict copies."""
+        if not settings.syncthing_api_key:
+            return
+        st = Syncthing(settings.syncthing_api_key, settings.syncthing_url)
+        for name, subs in files_mod.by_shared_folder(root / "workspace", files).items():
+            try:
+                st.scan(folder_id(name), subs, SYNC_NOW_S)
+            except SyncthingError as exc:
+                log.info("the copy service didn't look at %s in time: %s", name, exc)
+                return
+
     def on_finish(job: Job, changed: list[Path]) -> None:
+        sync_now(changed)
         if job.kind == "install":
             torch_seen.clear()  # /status checks PyTorch again
             models["at"] = -math.inf  # a model download finished: list again when next asked
@@ -889,6 +932,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 except OSError:
                     missing.append(f.path)
             return {"missing": missing}
+
+        return await asyncio.to_thread(work)
+
+    @app.post("/files/list", dependencies=[Depends(auth)])
+    async def files_list(req: FilesListRequest):
+        """What this folder holds, for the Mac to compare with its own before a job."""
+        return await asyncio.to_thread(files_mod.list_folder, safe_path(root, req.path), set(req.skip))
+
+    @app.post("/files/verify", dependencies=[Depends(auth)])
+    async def files_verify(req: FilesVerifyRequest):
+        """Which of these files have other contents than on the Mac."""
+        files = [(safe_path(root, f.path), f.sha256, f.mtime, f.path) for f in req.files]
+        return {"different": await asyncio.to_thread(files_mod.different, files)}
+
+    @app.post("/files/remove", dependencies=[Depends(auth)])
+    async def files_remove(req: FilesRemoveRequest):
+        """Files the user deleted on the Mac, that the folder copy hasn't deleted here yet."""
+        workspace = root / "workspace"
+        files = [(safe_path(root, f.path), f.size, f.mtime) for f in req.files]
+
+        def work():
+            removed = files_mod.remove(workspace, files)
+            sync_now(removed)
+            return {"removed": len(removed)}
 
         return await asyncio.to_thread(work)
 

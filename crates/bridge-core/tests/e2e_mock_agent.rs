@@ -167,6 +167,11 @@ fn start_mock_with(mode: RunMode) -> (String, Arc<Mutex<Seen>>) {
                         };
                         ("application/json", body.to_string().into_bytes())
                     }
+                    // Like a PC helper older than 0.1.19, which can only compare sizes.
+                    ("POST", "/files/list") => {
+                        status_line = "404 Not Found";
+                        ("application/json", b"{\"detail\":\"Not Found\"}".to_vec())
+                    }
                     ("POST", "/files/check") => {
                         // Agent 0.1.8: files whose name contains "need" aren't on the PC yet.
                         let b: Value = serde_json::from_slice(&body).unwrap();

@@ -759,29 +759,75 @@ impl Engine {
         }
     }
 
-    /// Send the job's folder files the PC doesn't have yet, so a job never starts with half its
-    /// files (the folder copy may still be running). Too much missing: a plain error instead.
-    fn send_missing_files(
+    /// This Mac's folder copy, unless it was never set up.
+    fn folder_copy(&self, timeout: u64) -> Option<crate::syncthing::Syncthing> {
+        let key = &self.cfg.syncthing_api_key;
+        (!key.is_empty()).then(|| crate::syncthing::Syncthing::with_timeout(key.clone(), Duration::from_secs(timeout)))
+    }
+
+    /// Make the PC's copy of the job's folder match this Mac's: take away what was deleted here and
+    /// send what the PC doesn't have yet, so a job never starts with half its files or old ones (the
+    /// folder copy may still be running). Too much missing: a plain error instead.
+    ///
+    /// Returns how far the PC's clock is ahead.
+    fn match_folder(
         &self,
         client: &AgentClient,
         mapper: &PathMapper,
         cwd: &Path,
         scan: &crate::prepare::FolderScan,
         io: &mut dyn ShimIo,
-    ) -> Result<(), ClientError> {
-        use crate::prepare::{human_bytes, MAX_PUSH_BYTES, MAX_PUSH_FILES};
-        let local: Vec<(String, u64, &Path)> = scan
-            .files
-            .iter()
-            .filter_map(|f| mapper.mac_to_rel(&f.path).map(|r| (r, f.size, f.path.as_path())))
-            .collect();
-        let list: Vec<(String, u64)> = local.iter().map(|(r, s, _)| (r.clone(), *s)).collect();
-        let Some(missing) = client.check_files(&list)? else { return Ok(()) };
+    ) -> Result<f64, ClientError> {
+        use crate::filesync;
+        use crate::prepare::{human_bytes, MAX_PUSH_BYTES, MAX_PUSH_FILES, SKIP_DIRS};
+        let plural = |n: usize| if n == 1 { "" } else { "s" };
+        let local: Vec<(String, &crate::prepare::LocalFile)> =
+            scan.files.iter().filter_map(|f| mapper.mac_to_rel(&f.path).map(|r| (r, f))).collect();
+        let Some(folder) = mapper.mac_to_rel(&normalize(cwd)) else { return Ok(0.0) };
+        let mut clock_ahead = 0.0;
+        let missing = match client.list_files(&folder, SKIP_DIRS)?.filter(|l| l.complete) {
+            Some(pc) => {
+                clock_ahead = pc.clock_ahead;
+                let mut parts = folder.splitn(3, '/').skip(1);
+                let (shared, inside) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+                if let Some(st) = self.folder_copy(15) {
+                    let here: std::collections::HashSet<&str> = local.iter().map(|(r, _)| r.as_str()).collect();
+                    let gone = filesync::deleted_here(&st, shared, inside, &pc, |rel| {
+                        here.contains(rel)
+                            || mapper.rel_to_mac(rel).is_none_or(|p| std::fs::symlink_metadata(p).is_ok())
+                    });
+                    if !gone.is_empty() {
+                        io.err(&format!(
+                            "[PC Bridge] removing {} file{} from the PC that you deleted on the Mac…\n",
+                            gone.len(),
+                            plural(gone.len())
+                        ));
+                        filesync::remove_on_pc(client, gone)?;
+                    }
+                }
+                let c = filesync::compare(client, &local, &pc)?;
+                if !c.newer_on_pc.is_empty() {
+                    io.err(&format!(
+                        "[PC Bridge] {} file{} changed on the PC after the Mac's version (e.g. {}): using the PC's\n",
+                        c.newer_on_pc.len(),
+                        plural(c.newer_on_pc.len()),
+                        c.newer_on_pc[0].rsplit('/').next().unwrap_or_default()
+                    ));
+                }
+                c.send
+            }
+            // A PC helper older than 0.1.19, or a very big folder: only what is missing or another size.
+            None => {
+                let list: Vec<(String, u64)> = local.iter().map(|(r, f)| (r.clone(), f.size)).collect();
+                client.check_files(&list)?.unwrap_or_default()
+            }
+        };
         if missing.is_empty() {
-            return Ok(());
+            return Ok(clock_ahead);
         }
         let missing: std::collections::HashSet<String> = missing.into_iter().collect();
-        let todo: Vec<&(String, u64, &Path)> = local.iter().filter(|(r, _, _)| missing.contains(r)).collect();
+        let todo: Vec<(&String, u64, &Path)> =
+            local.iter().filter(|(r, _)| missing.contains(r)).map(|(r, f)| (r, f.size, f.path.as_path())).collect();
         let bytes: u64 = todo.iter().map(|(_, s, _)| *s).sum();
         if todo.len() > MAX_PUSH_FILES || bytes > MAX_PUSH_BYTES {
             return Err(ClientError::Other(format!(
@@ -794,7 +840,7 @@ impl Engine {
         io.err(&format!(
             "[PC Bridge] sending {} file{} ({}) the PC doesn't have yet…\n",
             todo.len(),
-            if todo.len() == 1 { "" } else { "s" },
+            plural(todo.len()),
             human_bytes(bytes)
         ));
         let start = Instant::now();
@@ -821,7 +867,7 @@ impl Engine {
             return Err(ClientError::Other(format!("couldn't send this folder's files to the PC ({e})")));
         }
         io.err(&format!("[PC Bridge] sent in {:.0} s\n", start.elapsed().as_secs_f64()));
-        Ok(())
+        Ok(clock_ahead)
     }
 
     /// Install a Node project's packages on the PC (`node_modules` is never copied: Mac packages
@@ -886,6 +932,26 @@ impl Engine {
         Ok(())
     }
 
+    /// Have this Mac's folder copy look at a job's results at once. Deleting them a moment later is
+    /// then seen as a deletion, not as files that never arrived (which would bring them back).
+    fn note_outputs(&self, mapper: &PathMapper, outputs: &[PathBuf]) {
+        let Some(st) = self.folder_copy(5) else { return };
+        let mut places: std::collections::BTreeMap<String, std::collections::BTreeSet<String>> = Default::default();
+        for rel in outputs.iter().filter_map(|p| mapper.mac_to_rel(p)) {
+            let mut parts = rel.splitn(3, '/').skip(1);
+            let (Some(shared), Some(file)) = (parts.next(), parts.next()) else { continue };
+            // A file at the top of the shared folder is named itself: its folder would be everything.
+            let place = file.rsplit_once('/').map_or(file, |(folder, _)| folder);
+            places.entry(shared.to_string()).or_default().insert(place.to_string());
+        }
+        for (shared, inside) in places {
+            let inside: Vec<String> = inside.into_iter().take(40).collect();
+            if st.scan(&shared, &inside).is_err() {
+                return;
+            }
+        }
+    }
+
     #[allow(clippy::too_many_arguments)] // the reason travels with the job, so it joins the other inputs
     fn run_on_pc(
         &self,
@@ -900,17 +966,18 @@ impl Engine {
         let client = self.client.as_ref().ok_or_else(|| ClientError::Other("not paired".into()))?;
         let mapper = self.mapper();
         let push_start = Instant::now();
-        if let Some(scan) = scan.filter(|s| !s.too_big) {
-            self.send_missing_files(client, &mapper, cwd, scan, io)?;
-        }
+        let clock_ahead = match scan.filter(|s| !s.too_big) {
+            Some(scan) => self.match_folder(client, &mapper, cwd, scan, io)?,
+            None => 0.0,
+        };
         if crate::prepare::runs_node(tool, args) {
             self.install_node_packages(client, &mapper, cwd, args, io)?;
         }
         // Make sure inputs are on the PC (Syncthing may not have caught up yet).
         for (mac, rel) in &plan.inputs {
-            let local_size = std::fs::metadata(mac).map(|m| m.len()).unwrap_or(0);
-            let st = client.stat(rel)?;
-            if st["exists"] != Value::Bool(true) || st["size"].as_u64() != Some(local_size) {
+            let Ok(meta) = std::fs::metadata(mac) else { continue };
+            let file = crate::prepare::LocalFile::new(mac.clone(), &meta);
+            if crate::filesync::needs_sending(client, &file, rel, clock_ahead)? {
                 io.err(&format!("[PC Bridge] sending {} to the PC…\n", mac.display()));
                 client.push_file(mac, rel)?;
             }
@@ -923,7 +990,7 @@ impl Engine {
             name: Some(format!("{tool} {}", plan.argv.get(1..).map(|a| a.join(" ")).unwrap_or_default())),
             gpu: plan.class.kind == JobKind::Gpu,
             inputs: plan.inputs.iter().map(|(_, r)| r.clone()).collect(),
-            cache: true,
+            cache: crate::prepare::reusable(tool, args),
             env: Default::default(),
             reason: reason.to_string(),
             ..Default::default()
@@ -994,15 +1061,24 @@ impl Engine {
         for rel in &outcome.outputs {
             let Some(mac) = mapper.rel_to_mac(rel) else { continue };
             // The job already ran: a file we can't fetch is a warning, never a reason to run it again.
-            let Some(pc_size) = client.stat(rel).ok().and_then(|s| s["size"].as_u64()) else { continue };
+            let Some(pc) = client.stat(rel).ok().and_then(|s| Some((s["size"].as_u64()?, s["mtime"].as_f64()))) else {
+                continue;
+            };
             loop {
-                let local = std::fs::metadata(&mac).ok().map(|m| m.len());
-                if local == Some(pc_size) {
+                // Its time too: a new result often has exactly the size of the one it replaces.
+                let arrived = std::fs::metadata(&mac).is_ok_and(|m| {
+                    let f = crate::prepare::LocalFile::new(mac.clone(), &m);
+                    match pc.1 {
+                        Some(t) => crate::filesync::same_file(f.size, f.mtime, (pc.0, t)),
+                        None => f.size == pc.0,
+                    }
+                });
+                if arrived {
                     outputs.push(mac);
                     break;
                 }
                 if Instant::now() >= deadline {
-                    match client.pull_file(rel, &mac) {
+                    match client.pull_file(rel, &mac, pc.1) {
                         Ok(_) => outputs.push(mac),
                         Err(e) => io.err(&format!("[PC Bridge] couldn't bring back {}: {e}\n", mac.display())),
                     }
@@ -1011,6 +1087,7 @@ impl Engine {
                 std::thread::sleep(Duration::from_millis(250));
             }
         }
+        self.note_outputs(&mapper, &outputs);
         let timing = PcTiming {
             compute_secs: outcome.duration,
             exact: outcome.exact_duration,

@@ -65,6 +65,46 @@ pub fn folder_id(name: &str) -> String {
     format!("pcbridge-{}", if safe.is_empty() { "shared" } else { safe })
 }
 
+/// Where this computer's Syncthing answers. Tests point it at one of their own.
+fn base_url() -> String {
+    std::env::var("PCBRIDGE_SYNCTHING_URL").unwrap_or_else(|_| format!("http://{API_ADDR}"))
+}
+
+fn url_escape(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+/// Unix seconds of a time as Syncthing writes it: `2026-12-22T12:10:21.5+04:00`.
+fn unix_time(s: &str) -> Option<f64> {
+    let n = |from: usize, to: usize| s.get(from..to)?.parse::<i64>().ok();
+    let (y, m, d) = (n(0, 4)?, n(5, 7)?, n(8, 10)?);
+    let clock = (n(11, 13)? * 3600 + n(14, 16)? * 60 + n(17, 19)?) as f64;
+    let rest = s.get(19..)?;
+    let zone_at = rest.find(['Z', '+', '-'])?;
+    let part: f64 = if zone_at > 0 { format!("0{}", &rest[..zone_at]).parse().ok()? } else { 0.0 };
+    let zone = &rest[zone_at..];
+    let offset = if zone == "Z" {
+        0
+    } else {
+        let secs = zone.get(1..3)?.parse::<i64>().ok()? * 3600 + zone.get(4..6)?.parse::<i64>().ok()? * 60;
+        if zone.starts_with('-') {
+            -secs
+        } else {
+            secs
+        }
+    };
+    // Days since 1970, counting years from March so that leap days come last.
+    let y = if m <= 2 { y - 1 } else { y };
+    let day_of_year = (153 * ((m + 9) % 12) + 2) / 5 + d - 1;
+    let days = y * 365 + y.div_euclid(4) - y.div_euclid(100) + y.div_euclid(400) + day_of_year - 719_468;
+    Some((days * 86_400 - offset) as f64 + clock + part)
+}
+
 pub struct Syncthing {
     pub api_key: String,
     pub base: String,
@@ -80,7 +120,7 @@ impl Syncthing {
     pub fn with_timeout(api_key: impl Into<String>, timeout: Duration) -> Self {
         Self {
             api_key: api_key.into(),
-            base: format!("http://{API_ADDR}"),
+            base: base_url(),
             http: reqwest::blocking::Client::builder().timeout(timeout).build().unwrap(),
         }
     }
@@ -186,6 +226,28 @@ impl Syncthing {
             )
             .ok()?;
         Some(r["files"].as_array()?.iter().filter_map(|f| f["name"].as_str()).take(count).map(String::from).collect())
+    }
+
+    /// Look at these places in a shared folder now (paths inside it, `""` = all of it) and wait until
+    /// that is done, instead of leaving it to the file watcher (up to a minute for deletions).
+    pub fn scan(&self, name: &str, subs: &[String]) -> Result<(), String> {
+        let mut url = format!("/rest/db/scan?folder={}", folder_id(name));
+        for s in subs.iter().filter(|s| !s.is_empty()) {
+            url.push_str(&format!("&sub={}", url_escape(s)));
+        }
+        self.call(reqwest::Method::POST, &url, None).map(|_| ())
+    }
+
+    /// When a file (path inside the shared folder) was deleted on this Mac, in Unix seconds.
+    /// `None`: it wasn't, or Syncthing never knew the file.
+    pub fn deleted_at(&self, name: &str, file: &str) -> Option<f64> {
+        let url = format!("/rest/db/file?folder={}&file={}", folder_id(name), url_escape(file));
+        let f = self.call(reqwest::Method::GET, &url, None).ok()?;
+        if f["local"]["deleted"].as_bool()? {
+            unix_time(f["local"]["modified"].as_str()?)
+        } else {
+            None
+        }
     }
 
     /// Per-folder sync completion (0–100) as reported by Syncthing.
@@ -359,8 +421,19 @@ pub fn start(bin: &Path, data_home: &Path, api_key: &str) -> Result<Child, Strin
 
 #[cfg(test)]
 mod tests {
-    use super::{Health, HealthTracker, Probe};
+    use super::{unix_time, url_escape, Health, HealthTracker, Probe};
     use serde_json::json;
+
+    #[test]
+    fn times_and_names_in_syncthings_format() {
+        assert_eq!(unix_time("1970-01-01T00:00:00Z"), Some(0.0));
+        assert_eq!(unix_time("2023-11-15T02:13:20+04:00"), Some(1_700_000_000.0));
+        assert_eq!(unix_time("2023-11-14T16:43:20.25-05:30"), Some(1_700_000_000.25));
+        assert_eq!(unix_time("2024-02-29T00:00:00Z"), Some(1_709_164_800.0));
+        assert_eq!(unix_time("0001-01-01"), None);
+        assert_eq!(unix_time("soon"), None);
+        assert_eq!(url_escape("a b/é&c.txt"), "a%20b/%C3%A9%26c.txt");
+    }
 
     #[test]
     fn health_rules() {

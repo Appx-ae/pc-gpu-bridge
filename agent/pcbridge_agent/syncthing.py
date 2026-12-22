@@ -14,6 +14,7 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -107,6 +108,11 @@ class Syncthing:
 
     def device_id(self) -> str:
         return self._call("GET", "/rest/system/status")["myID"]
+
+    def scan(self, folder: str, subs: list[str], timeout: float = 5) -> None:
+        """Look at these subfolders now (``""`` = all of it) instead of when the watcher gets to it."""
+        query = urllib.parse.urlencode([("folder", folder), *(("sub", s) for s in subs if s)])
+        self._call("POST", f"/rest/db/scan?{query}", timeout=timeout)
 
     def add_device(self, device_id: str, name: str, address: str = "dynamic") -> None:
         self._call(

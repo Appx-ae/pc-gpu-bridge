@@ -600,7 +600,7 @@ pub fn call_tool(engine: &Engine, name: &str, args: &Value) -> Value {
             } else {
                 pc.replace('\\', "/")
             };
-            match client.pull_file(&rel, Path::new(mac)) {
+            match client.pull_file(&rel, Path::new(mac), None) {
                 Ok(n) => text(format!("Copied {n} bytes to {mac}")),
                 Err(e) => error(e.to_string()),
             }

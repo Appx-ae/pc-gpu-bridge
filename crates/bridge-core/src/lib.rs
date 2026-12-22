@@ -8,6 +8,7 @@ pub mod client;
 pub mod config;
 pub mod copywatch;
 pub mod detect;
+pub mod filesync;
 pub mod finder;
 pub mod gpuwarn;
 pub mod mcp;
