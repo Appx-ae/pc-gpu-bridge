@@ -6,7 +6,7 @@
 
 use crate::mac::{check, keep_tailscale_up, tailscale_status, tailscale_unattended};
 use crate::state::AppState;
-use crate::util::{blocking, command, powershell, random_key, run, which};
+use crate::util::{blocking, command, powershell, random_key, run, which, Working};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -304,6 +304,7 @@ pub async fn win_install(id: String) -> Result<Value, String> {
         if !cfg!(windows) {
             return Err("Installing is only available on the Windows PC".into());
         }
+        let _working = Working::start();
         let log = if id == "claude" {
             // Official native installer for Claude Code on Windows.
             powershell("irm https://claude.ai/install.ps1 | iex")
@@ -411,6 +412,7 @@ pub async fn win_setup_agent(app: tauri::AppHandle, state: State<'_, AppState>) 
     let state = state.inner().clone();
     let resources = app.path().resource_dir().map_err(|e| e.to_string())?.join("agent");
     blocking(move || {
+        let _working = Working::start();
         let mut ws = load_state();
         let r = PathBuf::from(&ws.root);
         for sub in ["workspace", "jobs", "worker", "cache", "models", "logs", "config"] {

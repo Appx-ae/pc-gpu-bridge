@@ -4,6 +4,9 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+### Changed
+- **An open window no longer holds an update back.** With its window open, PC Bridge used to wait for a click, for days if nobody was there. It now also updates when no job is running and nobody has used the computer for 10 minutes, then opens its window again. A full-screen film, game or presentation counts as using it.
+
 ## [0.1.19] — 2026-12-22
 
 ### Fixed

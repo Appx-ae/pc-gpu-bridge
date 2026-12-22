@@ -165,7 +165,7 @@ The menu bar menu shows the status, GPU, free RAM and the current job, plus Paus
 
 **Windows (tray dot + window):** the same four screens. Status shows this PC and the last free RAM your Mac reported. Settings has Start with Windows, Open folder, Open logs, **Check for updates now**, **Programs** (see what's installed, free space on the Windows drive, and **Install** buttons), **Restart the helper** and a new pairing code.
 
-**Both apps, in the background:** they install signed updates by themselves (they look 2 minutes after start, then every hour, and restart only while the window is closed and the PC has no job). Once paired, they keep Tailscale open and connected. The Windows app also replaces an outdated helper when it starts. The Mac app checks it's running from `/Applications/PC Bridge.app` when it starts; if macOS started a hidden temporary copy instead, it reopens itself from Applications (see the [guide](GUIDE.md#pc-bridge-is-damaged-and-cant-be-opened-version-012)).
+**Both apps, in the background:** they install signed updates by themselves (they look 2 minutes after start, then every hour, and restart only while the PC has no job and the window is closed or nobody has used the computer for 10 minutes). Once paired, they keep Tailscale open and connected. The Windows app also replaces an outdated helper when it starts. The Mac app checks it's running from `/Applications/PC Bridge.app` when it starts; if macOS started a hidden temporary copy instead, it reopens itself from Applications (see the [guide](GUIDE.md#pc-bridge-is-damaged-and-cant-be-opened-version-012)).
 
 ## Configuration reference
 

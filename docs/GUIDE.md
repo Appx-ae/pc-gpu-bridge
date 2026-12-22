@@ -167,7 +167,7 @@ Start with **Help → Run diagnostics**. It checks every part and tells you, in 
 
 ## Updates
 
-From version 0.1.2, PC Bridge **updates itself** on both computers. A couple of minutes after it starts, and then every hour, it looks for a new version and downloads it. It restarts into it by itself only while its window is closed and the PC has no job running or waiting. With the window open, it tells you once and shows **Restart to update** on Status, in Settings and in the menu bar or tray. After the update, Status shows what's new. To check right away, go to **Settings → Check for updates now**. Updates are signed, so PC Bridge only installs real releases.
+From version 0.1.2, PC Bridge **updates itself** on both computers. A couple of minutes after it starts, and then every hour, it looks for a new version and downloads it. It restarts into it by itself only while the PC has no job running or waiting, and its window is closed or nobody has used the computer for 10 minutes (a full-screen film, game or presentation counts as using it). Otherwise it tells you once and shows **Restart to update** on Status, in Settings and in the menu bar or tray. After the update, Status shows what's new. To check right away, go to **Settings → Check for updates now**. Updates are signed, so PC Bridge only installs real releases.
 
 If you have 0.1.0 or 0.1.1, download and install 0.1.2 once on each computer (Part 1). After that you never need to download it again.
 

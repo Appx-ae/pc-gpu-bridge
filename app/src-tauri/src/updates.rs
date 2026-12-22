@@ -2,8 +2,8 @@
 // Copyright (c) 2026 walidriachy
 //! Automatic updates. The app checks GitHub releases for a newer signed version (`latest.json`)
 //! a couple of minutes after start and then every hour, and downloads it. It restarts into it by
-//! itself only while no PC job is running and its window is closed; with the window open it says
-//! once that the update is ready.
+//! itself only while no PC job is running and its window is closed or nobody is at the computer;
+//! otherwise it says once that the update is ready.
 //! Every update is signed with the project's key; unsigned or tampered downloads are refused.
 
 use crate::news::Memory;
@@ -47,6 +47,9 @@ impl Updates {
 /// the job's command would lose the app it came from. Running jobs, installs and jobs still
 /// waiting in the queue all count.
 fn is_busy() -> bool {
+    if crate::util::Working::any() {
+        return true;
+    }
     let pcs = if cfg!(windows) {
         crate::win::local_client().into_iter().collect()
     } else {
@@ -70,14 +73,14 @@ fn has_work(status: &Value) -> bool {
 #[derive(Debug, PartialEq)]
 enum Step {
     Install,
-    /// Say that it is ready: the window is open, so nothing restarts by itself.
+    /// Say that it is ready: someone may be using the open window, so nothing restarts by itself.
     Tell,
     /// The PC has work.
     Wait,
 }
 
-fn next_step(busy: bool, window_open: bool, wanted: bool) -> Step {
-    match (busy, wanted || !window_open) {
+fn next_step(busy: bool, in_use: bool, wanted: bool) -> Step {
+    match (busy, wanted || !in_use) {
         (true, _) => Step::Wait,
         (false, true) => Step::Install,
         (false, false) => Step::Tell,
@@ -123,10 +126,11 @@ fn settle(app: &AppHandle) -> Result<Step, String> {
     // Asked before taking the lock: the window answers on the main thread, which may want the lock.
     let open = app.get_webview_window("main").is_some_and(|w| w.is_visible().unwrap_or(false));
     let busy = is_busy();
+    let in_use = open && !crate::away::nobody_here();
     let mut w = updates.0.lock().unwrap();
     let Some(version) = w.ready.as_ref().map(|r| r.version.clone()) else { return Ok(Step::Wait) };
     let memory = app.state::<Memory>();
-    let step = next_step(busy, open, w.wanted);
+    let step = next_step(busy, in_use, w.wanted);
     match step {
         Step::Wait => {}
         Step::Tell => {
@@ -135,7 +139,7 @@ fn settle(app: &AppHandle) -> Result<Step, String> {
                 notify(
                     app,
                     &format!("PC Bridge {version} is ready"),
-                    "Choose Restart to update in PC Bridge. It takes a few seconds.",
+                    "Choose Restart to update in PC Bridge, or leave it: it updates by itself when nobody is using this computer.",
                 );
             }
         }
@@ -143,9 +147,10 @@ fn settle(app: &AppHandle) -> Result<Step, String> {
             let wanted = std::mem::take(&mut w.wanted);
             let ready = w.ready.take();
             drop(w);
-            memory.set_reopen(Some(wanted));
+            let reopen = wanted || open;
+            memory.set_reopen(Some(reopen));
             let Some((update, bytes)) = ready.and_then(|r| r.package) else {
-                eprintln!("[pretend] restarting into {version}, window open afterwards: {wanted}");
+                eprintln!("[pretend] restarting into {version}, window open afterwards: {reopen}");
                 changed(app);
                 return Ok(step);
             };
@@ -247,9 +252,17 @@ mod tests {
         assert_eq!(next_step(false, false, false), Step::Install);
         assert_eq!(next_step(false, true, false), Step::Tell);
         assert_eq!(next_step(false, true, true), Step::Install);
-        for (window_open, wanted) in [(false, false), (true, false), (false, true), (true, true)] {
-            assert_eq!(next_step(true, window_open, wanted), Step::Wait);
+        for (in_use, wanted) in [(false, false), (true, false), (false, true), (true, true)] {
+            assert_eq!(next_step(true, in_use, wanted), Step::Wait);
         }
+    }
+
+    #[test]
+    fn an_install_by_the_app_itself_is_work() {
+        let working = crate::util::Working::start();
+        assert!(is_busy());
+        drop(working);
+        assert!(!crate::util::Working::any());
     }
 
     #[test]

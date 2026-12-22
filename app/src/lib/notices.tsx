@@ -135,7 +135,7 @@ function useCurrentNotices(): Notice[] {
       body: (
         <>
           The PC has PC Bridge {b.pcVersion}, this Mac {macVersion}. Each one updates itself: it checks every hour and
-          waits until no job is running and its window is closed. To update the PC now, open PC Bridge there → Settings → Check for updates now.
+          waits until no job is running and its window is closed or nobody has used that computer for 10 minutes. To update the PC now, open PC Bridge there → Settings → Check for updates now.
         </>
       ),
     });
@@ -245,7 +245,7 @@ function RestartToUpdate({ version }: { version: string }) {
   const [msg, setMsg] = useState("");
   return (
     <>
-      It takes a few seconds. When you close this window instead, PC Bridge updates by itself once no job is running.
+      It takes a few seconds. Or leave it: PC Bridge updates by itself once no job is running and this window is closed or nobody has used this computer for 10 minutes.
       <span className="v2-restart">
         <button className="out-btn pb-press" onClick={() => void restartToUpdate().then(setMsg)}>
           Restart to update to {version}

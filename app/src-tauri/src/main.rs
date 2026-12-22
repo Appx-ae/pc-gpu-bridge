@@ -3,6 +3,7 @@
 // Hide the console window on Windows release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod away;
 mod mac;
 mod news;
 mod state;
@@ -80,7 +81,7 @@ fn run_gui(minimized: bool) {
             // Mac release builds: run from /Applications so updates work (may restart from there).
             mac::heal_install_location(app.handle(), minimized);
             let memory = news::Memory::load(bridge_core::config::home_dir().join("updates.json"));
-            // An update that restarted the app by itself leaves the window closed.
+            // After an update the window is open or closed as it was before.
             let minimized = memory.take_reopen().map_or(minimized, |open| !open);
             app.manage(memory);
             app.manage(updates::Updates::default());

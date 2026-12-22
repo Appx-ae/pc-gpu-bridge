@@ -3,6 +3,7 @@
 //! Small helpers: run programs without flashing console windows, and run blocking work off the UI thread.
 
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 pub struct Out {
     pub code: i32,
@@ -46,6 +47,28 @@ pub fn powershell(script: &str) -> Out {
 /// Run blocking work (HTTP, installers) on a worker thread so the window stays responsive.
 pub async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
     tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
+}
+
+static AT_WORK: AtomicUsize = AtomicUsize::new(0);
+
+/// Kept while this app installs or sets up something itself, so an update doesn't restart it.
+pub struct Working(());
+
+impl Working {
+    pub fn start() -> Self {
+        AT_WORK.fetch_add(1, Ordering::SeqCst);
+        Working(())
+    }
+
+    pub fn any() -> bool {
+        AT_WORK.load(Ordering::SeqCst) > 0
+    }
+}
+
+impl Drop for Working {
+    fn drop(&mut self) {
+        AT_WORK.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 pub fn which(program: &str) -> Option<String> {

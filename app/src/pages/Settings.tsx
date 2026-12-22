@@ -359,7 +359,7 @@ function UpdatesCard() {
   };
   return (
     <Card title="Updates" kicker="SIGNED RELEASES" icon="shield">
-      <p>PC Bridge updates itself: it checks a few minutes after it starts and then every hour, and restarts into the new version once no job is running and this window is closed. Every update is signed, so only real PC Bridge releases are installed.</p>
+      <p>PC Bridge updates itself: it checks a few minutes after it starts and then every hour, and restarts into the new version once no job is running and this window is closed or nobody has used this computer for 10 minutes. Every update is signed, so only real PC Bridge releases are installed.</p>
       {ready ? (
         <button className="btn" onClick={() => void restartToUpdate().then(setMsg)}>Restart to update to {ready}</button>
       ) : (
