@@ -171,6 +171,7 @@ timeline
 | 0.2 | **Better estimates** from video length, frame ranges and step counts, shown before the job starts | Seconds-per-MB is a rough guess for renders and diffusion |
 | 0.2 | **Learned RAM/VRAM** per kind of job, used by the memory guard and to wait for free VRAM | Memory needs are fixed guesses today |
 | ✅ **0.1.18** | Mac: Developer ID signing + notarisation | Removes the "Open Anyway" step on the Mac |
+| ✅ **0.1.19** | Files match before every job | No old versions, no deleted files coming back, no conflict copies |
 | 0.2 | Windows code signing | Removes the SmartScreen step |
 | 0.2 | Send whole project folders for Node/Docker without a separate `npm ci` on the PC | Removes a known limitation |
 | 0.3 | Several PCs, choose by free VRAM | Households/studios with more than one GPU box |

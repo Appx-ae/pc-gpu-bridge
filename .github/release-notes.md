@@ -1,10 +1,12 @@
-## What's New in PC Bridge v0.1.18
-
-### Highlights
-- **Signed and checked by Apple:** PC Bridge for Mac opens from Applications with a normal Open question. No more "Open Anyway" in System Settings.
+## What's New in PC Bridge v0.1.19
 
 ### Fixes & Polish
-- **Checking a download:** The command that proves your copy is the real one works again.
+- **Your latest edit is always used:** A job could run an old version of a file when your edit didn't change its size. PC Bridge now compares the contents too.
+- **Deleted files stay deleted:** Files you delete on the Mac are removed from the PC before the next job starts, so they don't come back.
+- **No more conflict copies:** Rendering again after deleting the old frames no longer leaves files named "sync-conflict".
+- **No outdated results:** Running a script again after changing a file it uses now really runs it again.
+
+Update PC Bridge on both the Mac and the PC to get these.
 
 ---
 

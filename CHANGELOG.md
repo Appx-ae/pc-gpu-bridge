@@ -4,6 +4,8 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.1.19] — 2026-12-22
+
 ### Fixed
 - **A job could run an old version of a file you just edited.** Before a job, PC Bridge only compared file sizes, so an edit that kept the size (one digit, say) wasn't sent. It now compares the time too, and the contents when only the time differs. Results coming back to the Mac are checked the same way.
 - **An old saved result could be reused after an edit.** Running the same script again returned the saved result even when a file it imports had changed. Scripts, Blender scenes, numbered frames and file lists now always run again.
@@ -242,7 +244,8 @@ First public release.
 - The Tailscale check on the Mac reported "not connected" when the app was opened from Finder. The Tailscale CLI needs `TAILSCALE_BE_CLI=1` when there's no terminal.
 - Mac paths are now always built with `/`, including in the Windows build of the shared core.
 
-[Unreleased]: https://github.com/walidriachy/pc-gpu-bridge/compare/v0.1.18...HEAD
+[Unreleased]: https://github.com/walidriachy/pc-gpu-bridge/compare/v0.1.19...HEAD
+[0.1.19]: https://github.com/walidriachy/pc-gpu-bridge/compare/v0.1.18...v0.1.19
 [0.1.18]: https://github.com/walidriachy/pc-gpu-bridge/compare/v0.1.17...v0.1.18
 [0.1.17]: https://github.com/walidriachy/pc-gpu-bridge/compare/v0.1.16...v0.1.17
 [0.1.16]: https://github.com/walidriachy/pc-gpu-bridge/compare/v0.1.15...v0.1.16
